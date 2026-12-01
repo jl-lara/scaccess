@@ -27,9 +27,9 @@ explicitamente (Prisma 7 no lo hace por si solo).
 | `CORS_ORIGIN` | No | Origenes permitidos separados por coma, o `*` |
 | `DATABASE_URL` | Solo para BD | Cadena de conexion PostgreSQL/Supabase (solo `postgres://` o `postgresql://`) |
 | `DIRECT_URL` | No | Conexion directa (sin pooler) para migraciones; misma base que `DATABASE_URL` |
-| `SUPABASE_URL` | No (aun) | URL del proyecto Supabase (auth futuro) |
-| `SUPABASE_ANON_KEY` | No (aun) | Clave publica de Supabase |
-| `SUPABASE_SERVICE_ROLE_KEY` | No (aun) | Clave de servicio; solo servidor, nunca en clientes |
+| `SUPABASE_URL` | Para auth/aprovisionamiento | URL del proyecto Supabase (verificacion de JWT y Auth Admin) |
+| `SUPABASE_ANON_KEY` | Para auth | Clave publica (`anon`) de Supabase |
+| `SUPABASE_SERVICE_ROLE_KEY` | Para aprovisionamiento | Clave de servicio para aprovisionar cuentas en Supabase Auth; solo servidor, nunca en clientes |
 
 La configuracion se valida con Zod al arrancar. Si un valor es invalido, el
 proceso falla con un mensaje que indica la variable.
@@ -38,11 +38,16 @@ proceso falla con un mensaje que indica la variable.
 
 ```bash
 npm run dev                 # API con recarga (tsx watch)
+npm run dev:admin           # Web administrativa en desarrollo (vite)
+npm run dev:landing         # Landing page promocional en desarrollo (vite)
 npm run build               # compila todos los workspaces
+npm run build:admin         # compila @scaccess/shared y @scaccess/admin
+npm run build:landing       # compila @scaccess/landing
 npm run typecheck           # tsc --noEmit por workspace
 npm run lint                # ESLint (flat config en la raiz)
 npm test                    # Vitest + Supertest
 npm run test:watch          # Vitest en watch
+npm run db:backup           # ejecuta el script de respaldo local de BD
 npm run prisma:generate     # genera el cliente Prisma
 npm run prisma:migrate      # migraciones (solo con modelo aprobado)
 npm run prisma:studio       # interfaz de Prisma (requiere BD)
@@ -242,14 +247,15 @@ contenedor.
 | `DIRECT_URL` | Supavisor Pooler, modo sesion, puerto `5432` (ver abajo) |
 | `SUPABASE_URL` | URL del proyecto Supabase |
 | `SUPABASE_ANON_KEY` | Clave publica (`anon`) de Supabase |
-| `SUPABASE_SERVICE_ROLE_KEY` | Clave de servicio; solo servidor, nunca en clientes |
+| `SUPABASE_SERVICE_ROLE_KEY` | Clave de servicio para aprovisionamiento automatico en Supabase Auth; solo servidor, nunca en clientes |
 
 La version de Node la fija la imagen base `node:22-alpine`; con
 `runtime: docker` no se usa `NODE_VERSION`.
 
-### Web administrativa en Render y Supabase Auth
+### Web administrativa y sitio promocional en Render + Supabase Auth
 
 - **URL desplegada de la consola:** `https://accesa-admin.onrender.com` (servicio estatico `accesa-admin` en `render.yaml`, build `npm ci --include=dev && npm run build:admin`, publish `apps/admin/dist`).
+- **Sitio promocional en Render:** servicio estatico `accesa-landing` incluido en `render.yaml` (`build: npm ci --include=dev && npm run build:landing`, publish `apps/landing/dist`, regla SPA `/*` -> `/index.html`).
 - **Regla SPA obligatoria en Render (`Redirects/Rewrites`):** agregar `/*` -> `/index.html` (`Rewrite`), para evitar `404` al abrir o recargar `/login` u otras rutas.
 - **CORS en Render (`scaccess-api` -> Environment):** mantener `CORS_ORIGIN=https://accesa-admin.onrender.com,http://localhost:5173` (solo origen, sin `/login` ni barra final).
 - **Supabase Dashboard (`Authentication > URL Configuration`):** configurar `Site URL` como `https://accesa-admin.onrender.com` y agregar en `Redirect URLs`: `https://accesa-admin.onrender.com/**` y `http://localhost:5173/**`.

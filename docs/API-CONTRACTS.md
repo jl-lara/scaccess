@@ -23,8 +23,8 @@ nombres de campos, rutas y codigos van en ingles.
   ```
 
 - Codigos usados: `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`,
-  `CONFLICT`, `VALIDATION_ERROR`, `PAYLOAD_TOO_LARGE`,
-  `INTERNAL_SERVER_ERROR`.
+  `CONFLICT`, `VALIDATION_ERROR`, `PAYLOAD_TOO_LARGE`, `AUTH_PROVIDER_ERROR`
+  (`502`), `AUTH_PROVISIONING_UNAVAILABLE` (`503`), `INTERNAL_SERVER_ERROR`.
 - Autenticacion de usuarios: `Authorization: Bearer <supabase-access-token>`.
 - Autenticacion de dispositivos: `Authorization: Bearer <tokenId>.<secret>`
   (ver ADR-0009).
@@ -69,7 +69,9 @@ nombres de campos, rutas y codigos van en ingles.
 | `POST`/`PATCH` en `/access-devices` y credenciales | Si | 403 | 403 | 403 |
 | `GET /roles`, `GET`/`POST`/`PATCH` en `/users` | Si | 403 | 403 | 403 |
 
-Los endpoints moviles (`/me/access-events`) exigen una cuenta vinculada a un
+Los endpoints moviles (`GET /me/profile`, `GET /me/permissions`,
+`GET /me/access-events`, `GET /me/access-events/{id}` y
+`POST /me/credentials/{id}/report-lost`) exigen una cuenta vinculada a un
 empleado (`employeeId` no nulo). La identidad del empleado sale siempre del
 token autenticado, nunca de un parametro del cliente.
 
@@ -112,6 +114,9 @@ token autenticado, nunca de un parametro del cliente.
 | `POST` | `/api/v1/devices/{deviceId}/events/sync` | Subir eventos offline (dispositivo). |
 | `GET` | `/api/v1/access-events` | Historial general (admin/operator/auditor/viewer). |
 | `GET` | `/api/v1/access-events/{id}` | Detalle de evento (admin/operator/auditor/viewer). |
+| `GET` | `/api/v1/me/profile` | Perfil laboral, cuenta y tarjetas RFID propias (cuenta de empleado). |
+| `GET` | `/api/v1/me/permissions` | Permisos y horarios propios (cuenta de empleado). |
+| `POST` | `/api/v1/me/credentials/{id}/report-lost` | Reportar tarjeta RFID propia activa como extraviada (cuenta de empleado). |
 | `GET` | `/api/v1/me/access-events` | Historial personal (cuenta de empleado). |
 | `GET` | `/api/v1/me/access-events/{id}` | Detalle personal (cuenta de empleado). |
 | `GET` | `/api/v1/dashboard/summary` | Resumen agregado (admin/operator/auditor/viewer). |
@@ -197,14 +202,26 @@ El seed idempotente crea o actualiza los roles `admin`, `operator`, `auditor` y
 
 - `GET /api/v1/users`: filtros `status` (`active`/`disabled`) y `search`
   (email, codigo o nombre del empleado), mas paginacion.
-- `POST /api/v1/users`: cuerpo con `authUserId`, `email`, `employeeId`
-  opcional, `status` opcional y `roleCodes` opcional. Responde `201`.
+- `POST /api/v1/users`: cuerpo con `email`, `authUserId` opcional, `password`
+  opcional (8-128 caracteres, mutuamente excluyente con `authUserId`),
+  `employeeId` opcional, `status` opcional y `roleCodes` opcional. Responde
+  `201`:
+  - Sin `authUserId`, aprovisiona automaticamente la cuenta en Supabase Auth
+    (`SUPABASE_SERVICE_ROLE_KEY`) usando `password` o generando una contraseña
+    temporal devuelta **una sola vez** en `temporaryPassword` (con rollback
+    compensatorio del usuario en Supabase Auth si falla la creacion local).
+  - Con `authUserId`, vincula un usuario existente de Supabase Auth (modo
+    avanzado).
 - `GET /api/v1/users/{id}`: detalle.
 - `PATCH /api/v1/users/{id}`: `status`, `employeeId` y/o `roleCodes`. Responde
   `200`. Todos los endpoints exigen rol `admin`.
 
-La respuesta de cuenta usa la forma de `GET /auth/me`. Los conflictos de
-unicidad (`authUserId`, `email`, `employeeId`) responden `409`.
+La respuesta de cuenta usa la forma de `GET /auth/me` (mas
+`temporaryPassword` opcional en `POST /users` cuando se genera automaticamente).
+Los conflictos de unicidad (`authUserId`, `email`, `employeeId`) responden
+`409`; la falta de configuracion admin de Supabase responde `503`
+(`AUTH_PROVISIONING_UNAVAILABLE`) y un fallo del proveedor responde `502`
+(`AUTH_PROVIDER_ERROR`).
 
 ### Areas
 
@@ -224,7 +241,17 @@ Respuesta `201`/`200`: `AreaDto` con `id`, `code`, `name`, `description`,
   filtros `status` (`active`/`inactive`/`suspended`), `department` y `search`,
   mas paginacion.
 - `POST /api/v1/employees` (admin/operator): `employeeCode`, `firstName`,
-  `lastName`, `email`, `department`, `position`, `status`, `hiredAt`.
+  `lastName`, `email`, `department`, `position`, `status`, `hiredAt`, mas
+  campos opcionales `createAccount` (boolean) y `accountPassword` (8-128
+  caracteres, requiere `createAccount: true`).
+  - Cuando `createAccount: true` (exige `email`), crea el empleado, aprovisiona
+    su usuario en Supabase Auth y registra su `UserAccount` vinculado sin roles
+    administrativos (`roles: []`), con estado `active` si el empleado es
+    `active` o `disabled` en caso contrario, y rollback compensatorio de ambos
+    registros si falla algun paso.
+  - La respuesta `201` incluye `provisionedAccount` (`{ account,
+    temporaryPassword? }`, devolviendo `temporaryPassword` **una sola vez**
+    cuando no se envio `accountPassword`).
 - `GET`/`PATCH /api/v1/employees/{id}`: `GET` para admin/operator/auditor;
   `PATCH` para admin/operator.
 
@@ -431,11 +458,35 @@ Cada evento (`AccessEventDto`) incluye: `id`, `deviceId`, `clientEventId`,
 `GET /api/v1/access-events/{id}` (roles `admin`, `operator`, `auditor`,
 `viewer`) devuelve el detalle o `404`.
 
+### GET /api/v1/me/profile
+
+Devuelve el perfil autenticado para la app movil (`{ account, employee,
+credentials }`), incluyendo en cada credencial RFID `id`, `cardUid`, `label`,
+`status`, `issuedAt`, `deactivatedAt` y `deactivationReason`. Exige cuenta
+vinculada a un empleado (`403` en caso contrario).
+
+### GET /api/v1/me/permissions
+
+Devuelve `{ data }` con los permisos de acceso y horarios asignados al empleado
+autenticado, ordenados por nombre de area (`es`). Acepta el parametro booleano
+`activeOnly` (`true` por defecto). Exige cuenta vinculada a un empleado.
+
+### POST /api/v1/me/credentials/{id}/report-lost
+
+Permite al empleado autenticado reportar como extraviada una de sus propias
+tarjetas RFID activas. Cuerpo opcional `{ "reason"?: string }` (maximo 500
+caracteres; por defecto `"Reportada como extraviada por el empleado"`). Cambia el
+estado de la tarjeta a `lost`, registra `deactivatedAt` y `deactivationReason`,
+incrementa `configVersion` de los dispositivos activos y responde `200 OK` con
+`{ credential }`. Responde `404` si la tarjeta no existe o pertenece a otro
+empleado, y `409` si no esta en estado `active`.
+
 ### GET /api/v1/me/access-events
 
-Historial personal para la app movil. Solo acepta paginacion; el servidor
-filtra por el `employeeId` de la cuenta autenticada. Devuelve `403` si la cuenta
-no esta vinculada a un empleado.
+Historial personal para la app movil. Acepta paginacion y filtros acotados
+(`areaId`, `decision`, `from` y `to`; responde `400` si `from` es posterior a
+`to`), pero el servidor siempre fuerza el filtro por el `employeeId` de la
+cuenta autenticada. Devuelve `403` si la cuenta no esta vinculada a un empleado.
 
 `GET /api/v1/me/access-events/{id}` devuelve el detalle propio. Un evento de
 otro empleado responde `404` para no revelar su existencia.
