@@ -6,6 +6,7 @@ import {
   EMPLOYEE_ANA,
   EMPLOYEE_CREATED,
   EMPLOYEES,
+  USER_AUDITOR,
   makeAuth,
   paginated,
 } from './fixtures'
@@ -113,6 +114,182 @@ describe('EmployeesPage', () => {
       )
     })
     expect(await screen.findByText('Empleado registrado correctamente.')).toBeInTheDocument()
+  })
+
+  it('provisions a mobile account by default and displays temporary credentials once', async () => {
+    vi.mocked(api.createEmployee).mockResolvedValueOnce({
+      ...EMPLOYEE_CREATED,
+      provisionedAccount: {
+        account: {
+          ...USER_AUDITOR,
+          id: 'user-3',
+          employeeId: EMPLOYEE_CREATED.id,
+          email: 'luis.mendoza@scaccess.local',
+          status: 'active',
+          roles: [],
+        },
+        temporaryPassword: 'TempPass!234',
+      },
+    })
+
+    renderWithAuth(<EmployeesPage />, makeAuth(['operator']))
+
+    await screen.findByRole('table')
+    fireEvent.click(screen.getByRole('button', { name: 'Nuevo empleado' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Nuevo empleado' })
+    expect(
+      within(dialog).getByRole('checkbox', {
+        name: /Crear cuenta de acceso automáticamente para Accesa Móvil/i,
+      }),
+    ).toBeChecked()
+
+    fireEvent.change(within(dialog).getByLabelText('Nombre(s)'), {
+      target: { value: 'Luis' },
+    })
+    fireEvent.change(within(dialog).getByLabelText('Apellidos'), {
+      target: { value: 'Mendoza' },
+    })
+    fireEvent.change(within(dialog).getByLabelText('Correo electrónico'), {
+      target: { value: 'luis.mendoza@scaccess.local' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar empleado' }))
+
+    await waitFor(() => {
+      expect(api.createEmployee).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: 'luis.mendoza@scaccess.local',
+          createAccount: true,
+        }),
+      )
+    })
+
+    expect(
+      await screen.findByText('Empleado y cuenta de acceso creados correctamente.'),
+    ).toBeInTheDocument()
+
+    const credentialsDialog = screen.getByRole('dialog', { name: 'Cuenta de acceso creada' })
+    expect(within(credentialsDialog).getByText('TempPass!234')).toBeInTheDocument()
+    expect(within(credentialsDialog).getByText('luis.mendoza@scaccess.local')).toBeInTheDocument()
+    expect(
+      within(credentialsDialog).getByRole('button', { name: 'Copiar contraseña' }),
+    ).toBeInTheDocument()
+
+    fireEvent.click(within(credentialsDialog).getByRole('button', { name: 'Entendido' }))
+    expect(screen.queryByRole('dialog', { name: 'Cuenta de acceso creada' })).not.toBeInTheDocument()
+  })
+
+  it('allows creating an employee without email when automatic account creation is unchecked', async () => {
+    renderWithAuth(<EmployeesPage />, makeAuth(['operator']))
+
+    await screen.findByRole('table')
+    fireEvent.click(screen.getByRole('button', { name: 'Nuevo empleado' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Nuevo empleado' })
+    fireEvent.click(
+      within(dialog).getByRole('checkbox', {
+        name: /Crear cuenta de acceso automáticamente para Accesa Móvil/i,
+      }),
+    )
+    expect(within(dialog).queryByLabelText('Contraseña inicial (opcional)')).not.toBeInTheDocument()
+
+    fireEvent.change(within(dialog).getByLabelText('Nombre(s)'), {
+      target: { value: 'Luis' },
+    })
+    fireEvent.change(within(dialog).getByLabelText('Apellidos'), {
+      target: { value: 'Mendoza' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar empleado' }))
+
+    await waitFor(() => {
+      expect(api.createEmployee).toHaveBeenCalledTimes(1)
+    })
+
+    const payload = vi.mocked(api.createEmployee).mock.calls[0]?.[0]
+    expect(payload).toMatchObject({
+      firstName: 'Luis',
+      lastName: 'Mendoza',
+      email: null,
+    })
+    expect(payload).not.toHaveProperty('createAccount')
+  })
+
+  it('validates initial password length and sends explicit accountPassword without temporary modal', async () => {
+    vi.mocked(api.createEmployee).mockResolvedValueOnce({
+      ...EMPLOYEE_CREATED,
+      provisionedAccount: {
+        account: {
+          ...USER_AUDITOR,
+          id: 'user-3',
+          employeeId: EMPLOYEE_CREATED.id,
+          email: 'luis.mendoza@scaccess.local',
+          status: 'active',
+          roles: [],
+        },
+      },
+    })
+
+    renderWithAuth(<EmployeesPage />, makeAuth(['operator']))
+
+    await screen.findByRole('table')
+    fireEvent.click(screen.getByRole('button', { name: 'Nuevo empleado' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Nuevo empleado' })
+    fireEvent.change(within(dialog).getByLabelText('Nombre(s)'), {
+      target: { value: 'Luis' },
+    })
+    fireEvent.change(within(dialog).getByLabelText('Apellidos'), {
+      target: { value: 'Mendoza' },
+    })
+    fireEvent.change(within(dialog).getByLabelText('Correo electrónico'), {
+      target: { value: 'luis.mendoza@scaccess.local' },
+    })
+
+    const passwordInput = within(dialog).getByLabelText('Contraseña inicial (opcional)')
+    fireEvent.change(passwordInput, { target: { value: 'short12' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar empleado' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/al menos 8 caracteres/i)
+    expect(api.createEmployee).not.toHaveBeenCalled()
+
+    fireEvent.change(passwordInput, { target: { value: 'ValidPass123!' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar empleado' }))
+
+    await waitFor(() => {
+      expect(api.createEmployee).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: 'luis.mendoza@scaccess.local',
+          createAccount: true,
+          accountPassword: 'ValidPass123!',
+        }),
+      )
+    })
+
+    expect(
+      await screen.findByText('Empleado y cuenta de acceso creados correctamente.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Cuenta de acceso creada' })).not.toBeInTheDocument()
+  })
+
+  it('requires an email when automatic account creation remains checked', async () => {
+    renderWithAuth(<EmployeesPage />, makeAuth(['operator']))
+
+    await screen.findByRole('table')
+    fireEvent.click(screen.getByRole('button', { name: 'Nuevo empleado' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Nuevo empleado' })
+    fireEvent.change(within(dialog).getByLabelText('Nombre(s)'), {
+      target: { value: 'Luis' },
+    })
+    fireEvent.change(within(dialog).getByLabelText('Apellidos'), {
+      target: { value: 'Mendoza' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar empleado' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      /correo electrónico para crear la cuenta/i,
+    )
+    expect(api.createEmployee).not.toHaveBeenCalled()
   })
 
   it('rejects numeric-only employee names and positions in the creation modal (H4)', async () => {
