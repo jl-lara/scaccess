@@ -5,15 +5,16 @@ Aplicación móvil para empleados del **Sistema de Control de Acceso (Accesa)**,
 ## Propósito y reglas de negocio
 
 - **Uso exclusivo para empleados:** Solo pueden ingresar cuentas activas vinculadas a un empleado (`employeeId !== null` en `GET /api/v1/auth/me`).
-- **Aislamiento estricto:** Cada empleado consulta únicamente su propio historial personal (`GET /api/v1/me/access-events`), el detalle de cada evento propio (`GET /api/v1/me/access-events/:id`), sus permisos asignados (`GET /api/v1/me/permissions`) y su perfil con tarjetas RFID (`GET /api/v1/me/profile`). No existen vistas administrativas ni consulta de eventos de terceros.
+- **Aislamiento estricto:** Cada empleado consulta únicamente su propio historial personal (`GET /api/v1/me/access-events`), el detalle de cada evento propio (`GET /api/v1/me/access-events/:id`), sus permisos asignados (`GET /api/v1/me/permissions`) y su perfil con tarjetas RFID (`GET /api/v1/me/profile`), además de reportar el extravío de una tarjeta propia (`POST /api/v1/me/credentials/:id/report-lost`). No existen vistas administrativas ni consulta de eventos de terceros.
 - **Cuentas administrativas bloqueadas:** Si inicia sesión una cuenta válida en Supabase Auth pero sin registro de empleado vinculado (`employeeId === null`), `AuthContext` cambia el estado a `'unsupported'` y `AppNavigator` muestra `UnsupportedAccountScreen` con el botón para cerrar sesión.
 - **Requiere conexión a Internet:** No implementa base de datos local *offline-first* (esa capacidad corresponde únicamente al controlador físico ESP32-S3).
 - **Idioma y zona horaria:** Interfaz de usuario y mensajes en español; identificadores de código en inglés. Fechas y horas formateadas en `America/Tijuana` (`src/utils/formatters.ts`) y presentación amigable para el empleado que omite códigos internos de área y detalles técnicos de lectores/dispositivos, manteniendo `src/utils/areaLabels.ts` (con las 6 áreas registradas y respaldo `'Área registrada'`) como fallback.
-- **Resiliencia HTTP y validación:** `apiFetch` (`src/api/httpClient.ts`) adjunta `Authorization: Bearer <token>`, aplica un timeout de `35 000 ms` (`REQUEST_TIMEOUT_MS`) y traduce errores de timeout (`TIMEOUT`) o red (`NETWORK_ERROR`) a `MobileApiError`; `validateLoginForm` (`src/utils/validation.ts`) y `errorMessages.ts` presentan mensajes claros en pantalla.
+- **Resiliencia HTTP y validación:** `apiFetch` (`src/api/httpClient.ts`) adjunta `Authorization: Bearer <token>`, aplica un timeout de `35 000 ms` (`REQUEST_TIMEOUT_MS`) y traduce errores de timeout (`TIMEOUT`) o red (`NETWORK_ERROR`) a `MobileApiError`; `validation.ts` y `errorMessages.ts` presentan mensajes claros en pantalla.
+- **Acceso y gestión de contraseña vía Supabase Auth:** `LoginScreen` integra recuperación de contraseña (`PasswordRecoveryModal.tsx`) mediante envío de enlace al correo electrónico, y `ProfileScreen` permite actualizar la contraseña de la sesión activa (`ChangePasswordModal.tsx`).
 - **Navegación en 3 pestañas:** `MainTabsScreen` integra una cabecera unificada y `BottomTabBar` (sin dependencias adicionales) para alternar entre **Historial** (*Historial de accesos*), **Permisos** (*Mis permisos*) y **Perfil** (*Mi perfil*).
 - **Experiencia de consulta y filtros reales:** El historial (`AccessHistoryScreen`) ofrece en `HistoryFilterBar` un modal de filtros con checklist para filtrar por decisión (`decision`), rango de fechas (`Hoy`, `Últimos 7 días`, `Últimos 30 días`) y área (`areaId`) sobre el endpoint paginado, agrupa eventos por día en `America/Tijuana` (*Hoy*, *Ayer* o fecha completa), muestra una tarjeta de resumen de actividad, destaca eventos con sincronización diferida del ESP32-S3 (desfase `>= 60 s` entre `occurredAt` y `receivedAt`), incluye un skeleton en la carga inicial, permite compartir un comprobante legible desde el detalle del evento (sin códigos internos ni datos técnicos de lector) y solicita confirmación antes de cerrar sesión.
 - **Mis permisos y horarios:** `MyPermissionsScreen` consulta `GET /api/v1/me/permissions` e incluye un modal de filtros con checklist para alternar entre permisos vigentes y el listado completo (incluyendo próximos, vencidos, revocados o de áreas inactivas) mostrando áreas limpias, vigencia, días y horario en la zona horaria del área.
-- **Mi perfil y credencial RFID:** `ProfileScreen` consulta `GET /api/v1/me/profile` para mostrar datos laborales del empleado, el estado y UID de sus tarjetas RFID asignadas, datos de cuenta, selector de tema y cierre de sesión con confirmación.
+- **Mi perfil y credencial RFID:** `ProfileScreen` consulta `GET /api/v1/me/profile` para mostrar datos laborales del empleado, el estado y UID de sus tarjetas RFID asignadas —permitiendo reportar como extraviada una tarjeta activa desde **Mi perfil → Mis tarjetas RFID** (`ReportLostCardModal.tsx` + `POST /api/v1/me/credentials/:id/report-lost`)—, datos de cuenta, cambio de contraseña, selector de tema y cierre de sesión con confirmación.
 
 ## Identidad visual y modo oscuro
 
@@ -67,15 +68,18 @@ apps/mobile/
 │   │   ├── accessEventsApi.ts         # listMyAccessEvents() y getMyAccessEventById()
 │   │   ├── authApi.ts                 # getMe() -> UserAccountDto
 │   │   ├── httpClient.ts              # apiFetch() con Bearer token, timeout 35s y MobileApiError
-│   │   └── meApi.ts                   # getMyProfile() y listMyPermissions()
+│   │   └── meApi.ts                   # getMyProfile(), listMyPermissions() y reportMyCredentialLost()
 │   ├── components/
 │   │   ├── BottomTabBar.tsx           # Barra inferior fija para alternar entre Historial, Permisos y Perfil
+│   │   ├── ChangePasswordModal.tsx    # Modal para actualizar la contraseña del empleado autenticado
 │   │   ├── DecisionBadge.tsx          # Insignia "Acceso permitido" / "Acceso denegado"
 │   │   ├── EmptyState.tsx             # Estado vacío o error con botón de reintentar
 │   │   ├── EventListItem.tsx          # Tarjeta resumen de un evento en el historial
 │   │   ├── HistoryFilterBar.tsx       # Modal de filtros con checklist (decisión, período y área)
 │   │   ├── HistorySkeleton.tsx        # Esqueleto de carga inicial para el historial
 │   │   ├── HistorySummaryCard.tsx     # Tarjeta con resumen de actividad del historial
+│   │   ├── PasswordRecoveryModal.tsx  # Modal para solicitar correo de recuperación en Login
+│   │   ├── ReportLostCardModal.tsx    # Modal para reportar una tarjeta RFID activa como extraviada
 │   │   └── ThemeToggleButton.tsx      # Selector manual entre modo claro y oscuro
 │   ├── config/
 │   │   ├── env.ts                     # Validación Zod de variables EXPO_PUBLIC_* y valores por defecto
@@ -104,12 +108,12 @@ apps/mobile/
 │       ├── accessHistory.ts           # Agrupación diaria, resumen y cálculo de desfase offline
 │       ├── areaLabels.ts              # Etiquetas de decisión, motivos y fallback de áreas/dispositivos
 │       ├── confirmAction.ts           # Diálogo de confirmación multiplataforma (Alert / confirm)
-│       ├── errorMessages.ts           # Traducción uniforme de errores Auth, historial, detalle, permisos y perfil
+│       ├── errorMessages.ts           # Traducción uniforme de errores Auth, contraseña, historial, detalle, permisos y perfil
 │       ├── eventReceipt.ts            # Formato de comprobante compartible del evento
 │       ├── formatters.ts              # Formato de UID RFID y fechas/horas en America/Tijuana
 │       ├── historyFilters.ts          # Estado, rangos de fecha, parámetros de consulta y fusión de áreas
 │       ├── permissionsFormatters.ts   # Estado efectivo y formato de vigencias y horarios de permisos
-│       └── validation.ts              # Validación de correo y contraseña en LoginScreen
+│       └── validation.ts              # Validación de login, recuperación/cambio de contraseña y motivo de extravío
 └── tests/
     ├── accessEventsApi.test.ts        # Pruebas de listMyAccessEvents y getMyAccessEventById
     ├── accessHistory.test.ts          # Pruebas de agrupación diaria, resumen y desfase offline
@@ -117,16 +121,16 @@ apps/mobile/
     ├── authApi.test.ts                # Pruebas de getMe (/auth/me)
     ├── brandAssets.test.ts            # Pruebas de selección de logos claro/oscuro
     ├── env.test.ts                    # Pruebas de variables de entorno
-    ├── errorMessages.test.ts          # Pruebas de toSignInMessage, toHistoryError, toDetailError, permisos y perfil
+    ├── errorMessages.test.ts          # Pruebas de traducción de errores (Auth, contraseña, historial, perfil, extravío)
     ├── eventReceipt.test.ts           # Pruebas de buildEventReceiptMessage
     ├── formatters.test.ts             # Pruebas de UID y formato horario
     ├── historyFilters.test.ts         # Pruebas de filtros de historial, rangos de fechas y áreas
     ├── httpClient.test.ts             # Pruebas de apiFetch (sesión, 200, error HTTP, timeout y red)
-    ├── meApi.test.ts                  # Pruebas de getMyProfile y listMyPermissions
+    ├── meApi.test.ts                  # Pruebas de getMyProfile, listMyPermissions y reportMyCredentialLost
     ├── permissionsFormatters.test.ts    # Pruebas de estado efectivo, vigencias y horarios de permisos
     ├── storage.test.ts                # Pruebas de createKeyValueStorage (iOS/Android/web)
     ├── theme.test.ts                  # Pruebas de resolveThemeMode y paletas claro/oscuro
-    └── validation.test.ts             # Pruebas de validateLoginForm
+    └── validation.test.ts             # Pruebas de validateLoginForm, validateEmail, contraseña y motivo de extravío
 ```
 
 ## Configuración de entorno

@@ -14,6 +14,7 @@ import {
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 
+import { PasswordRecoveryModal } from '../components/PasswordRecoveryModal'
 import { ThemeToggleButton } from '../components/ThemeToggleButton'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
@@ -33,6 +34,7 @@ export function LoginScreen() {
   const [validationError, setValidationError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [slowConnection, setSlowConnection] = useState(false)
+  const [recoveryOpen, setRecoveryOpen] = useState(false)
 
   const isBusy = status === 'loading' || submitting
   const displayError = validationError ?? error
@@ -185,6 +187,23 @@ export function LoginScreen() {
               )}
             </TouchableOpacity>
 
+            <Pressable
+              onPress={() => setRecoveryOpen(true)}
+              disabled={isBusy}
+              accessibilityRole="button"
+              accessibilityLabel="Recuperar contraseña"
+              accessibilityState={{ disabled: isBusy }}
+              style={({ pressed }) => [
+                styles.recoveryButton,
+                pressed && !isBusy && styles.recoveryButtonPressed,
+                isBusy && styles.buttonDisabled,
+              ]}
+            >
+              <Text style={styles.recoveryButtonText}>
+                ¿Olvidaste tu contraseña?
+              </Text>
+            </Pressable>
+
             {isBusy && slowConnection ? (
               <Text style={styles.slowHint}>
                 Conectando con el servidor… puede tardar unos segundos si estaba en reposo.
@@ -193,6 +212,12 @@ export function LoginScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <PasswordRecoveryModal
+        visible={recoveryOpen}
+        initialEmail={email}
+        onClose={() => setRecoveryOpen(false)}
+      />
     </SafeAreaView>
   )
 }
@@ -317,6 +342,21 @@ function createStyles(colors: ThemeColors) {
       color: colors.brandContrast,
       fontSize: 16,
       fontWeight: '600',
+    },
+    recoveryButton: {
+      marginTop: spacing.md,
+      alignSelf: 'center',
+      paddingVertical: spacing.xs + 2,
+      paddingHorizontal: spacing.sm,
+      borderRadius: radii.sm,
+    },
+    recoveryButtonPressed: {
+      backgroundColor: colors.surfaceHover,
+    },
+    recoveryButtonText: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.textSecondary,
     },
     slowHint: {
       marginTop: spacing.md,
