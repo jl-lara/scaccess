@@ -319,6 +319,19 @@ export interface UserAccountDto {
   updatedAt: string
 }
 
+export interface ProvisionedUserAccountDto extends UserAccountDto {
+  temporaryPassword?: string
+}
+
+export interface ProvisionedEmployeeAccountDto {
+  account: UserAccountDto
+  temporaryPassword?: string
+}
+
+export interface CreatedEmployeeDto extends EmployeeDto {
+  provisionedAccount?: ProvisionedEmployeeAccountDto
+}
+
 export interface DashboardSummaryDto {
   employees: { total: number; active: number }
   credentials: { total: number; active: number; blockedOrLost: number }

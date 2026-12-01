@@ -115,10 +115,15 @@ const roleListResponse = jsonResponse('Listado de roles del sistema.', {
   items: schemaRef('Role'),
 })
 const userResponse = jsonResponse('Cuenta de usuario.', schemaRef('UserAccount'))
+const provisionedUserResponse = jsonResponse(
+  'Cuenta de usuario creada.',
+  schemaRef('ProvisionedUserAccount'),
+)
 const userPageResponse = jsonResponse('Pagina de cuentas de usuario.', schemaRef('UserAccountPage'))
 const areaResponse = jsonResponse('Area registrada.', schemaRef('Area'))
 const areaPageResponse = jsonResponse('Pagina de areas.', schemaRef('AreaPage'))
 const employeeResponse = jsonResponse('Empleado registrado.', schemaRef('Employee'))
+const createdEmployeeResponse = jsonResponse('Empleado creado.', schemaRef('CreatedEmployee'))
 const employeePageResponse = jsonResponse('Pagina de empleados.', schemaRef('EmployeePage'))
 const credentialResponse = jsonResponse('Credencial RFID.', schemaRef('Credential'))
 const credentialPageResponse = jsonResponse(
@@ -316,11 +321,38 @@ export const openApiDocument: OpenApiDocument = {
           pagination: schemaRef('PaginationMeta'),
         },
       },
+      ProvisionedUserAccount: {
+        allOf: [
+          schemaRef('UserAccount'),
+          {
+            type: 'object',
+            properties: {
+              temporaryPassword: {
+                type: 'string',
+                description:
+                  'Contrasena temporal generada en el servidor (solo presente cuando se genero automaticamente).',
+              },
+            },
+          },
+        ],
+      },
       UserCreate: {
         type: 'object',
-        required: ['authUserId', 'email'],
+        required: ['email'],
         properties: {
-          authUserId: { type: 'string', format: 'uuid' },
+          authUserId: {
+            type: 'string',
+            format: 'uuid',
+            description:
+              'Identificador opcional de usuario existente en Supabase Auth. Si se omite, el servidor lo aprovisiona automaticamente.',
+          },
+          password: {
+            type: 'string',
+            minLength: 8,
+            maxLength: 128,
+            description:
+              'Contrasena inicial opcional cuando no se indica authUserId. Si se omiten ambos, se genera una temporal.',
+          },
           email: { type: 'string', format: 'email', maxLength: 320 },
           employeeId: { type: ['string', 'null'], format: 'uuid' },
           status: { type: 'string', enum: ['active', 'disabled'] },
@@ -435,6 +467,29 @@ export const openApiDocument: OpenApiDocument = {
           pagination: schemaRef('PaginationMeta'),
         },
       },
+      ProvisionedEmployeeAccount: {
+        type: 'object',
+        required: ['account'],
+        properties: {
+          account: schemaRef('UserAccount'),
+          temporaryPassword: {
+            type: 'string',
+            description:
+              'Contrasena temporal generada en el servidor cuando no se indico accountPassword.',
+          },
+        },
+      },
+      CreatedEmployee: {
+        allOf: [
+          schemaRef('Employee'),
+          {
+            type: 'object',
+            properties: {
+              provisionedAccount: schemaRef('ProvisionedEmployeeAccount'),
+            },
+          },
+        ],
+      },
       EmployeeCreate: {
         type: 'object',
         required: ['employeeCode', 'firstName', 'lastName'],
@@ -447,6 +502,17 @@ export const openApiDocument: OpenApiDocument = {
           position: { type: ['string', 'null'], maxLength: 100 },
           status: { type: 'string', enum: ['active', 'inactive', 'suspended'] },
           hiredAt: { type: ['string', 'null'], format: 'date' },
+          createAccount: {
+            type: 'boolean',
+            description:
+              'Si es true, crea automaticamente usuario en Supabase Auth y UserAccount de solo empleado.',
+          },
+          accountPassword: {
+            type: 'string',
+            minLength: 8,
+            maxLength: 128,
+            description: 'Contrasena inicial opcional cuando createAccount es true.',
+          },
         },
       },
       EmployeeUpdate: {
@@ -1231,8 +1297,9 @@ export const openApiDocument: OpenApiDocument = {
         tags: ['Catalogo'],
         summary: 'Crear cuenta de usuario',
         description:
-          'Solo administradores. Vincula una cuenta de Supabase Auth con un ' +
-          'empleado y asigna roles por codigo.',
+          'Solo administradores. Vincula una cuenta existente de Supabase Auth (indicando ' +
+          'authUserId) o la aprovisiona automaticamente en Supabase Auth (con password o ' +
+          'contrasena temporal), asocia opcionalmente un empleado y asigna roles por codigo.',
         operationId: 'createUser',
         security: supabaseSecurity,
         requestBody: {
@@ -1240,11 +1307,13 @@ export const openApiDocument: OpenApiDocument = {
           content: jsonContent(schemaRef('UserCreate')),
         },
         responses: {
-          '201': userResponse,
+          '201': provisionedUserResponse,
           '400': validationResponse,
           '401': unauthorizedResponse,
           '403': forbiddenResponse,
           '409': conflictResponse,
+          '502': errorResponse('Error al comunicarse con Supabase Auth.'),
+          '503': errorResponse('Aprovisionamiento automatico no configurado.'),
         },
       },
     },
@@ -1402,7 +1471,9 @@ export const openApiDocument: OpenApiDocument = {
       post: {
         tags: ['Catalogo'],
         summary: 'Crear empleado',
-        description: 'Roles admin y operator.',
+        description:
+          'Roles admin y operator. Con createAccount en true, aprovisiona automaticamente ' +
+          'un usuario en Supabase Auth y su UserAccount para acceso movil sin roles administrativos.',
         operationId: 'createEmployee',
         security: supabaseSecurity,
         requestBody: {
@@ -1410,11 +1481,13 @@ export const openApiDocument: OpenApiDocument = {
           content: jsonContent(schemaRef('EmployeeCreate')),
         },
         responses: {
-          '201': employeeResponse,
+          '201': createdEmployeeResponse,
           '400': validationResponse,
           '401': unauthorizedResponse,
           '403': forbiddenResponse,
           '409': conflictResponse,
+          '502': errorResponse('Error al comunicarse con Supabase Auth.'),
+          '503': errorResponse('Aprovisionamiento automatico no configurado.'),
         },
       },
     },
