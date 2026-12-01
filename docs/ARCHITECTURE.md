@@ -8,6 +8,9 @@ acceso a los datos. Dos clientes consumen la API:
 1. Aplicacion web administrativa (React + Vite).
 2. Aplicacion movil para empleados (React Native + Expo).
 
+Tambien forma parte del monorepo el sitio promocional estatico `apps/landing`
+(React + Vite), sin acceso directo a la base de datos.
+
 Ademas, un controlador fisico (ESP32-S3 + lector RC522) opera de forma
 offline-first y sincroniza con la API.
 
@@ -53,8 +56,8 @@ offline-first y sincroniza con la API.
 
 Modulos implementados en `apps/api/src/modules`: `health`, `openapi`, `auth`,
 `users`, `roles`, `areas`, `employees`, `credentials` (tarjetas RFID),
-`access-permissions`, `access-devices`, `device-sync`, `access-events` y
-`dashboard`. Todos se montan bajo `/api/v1` desde `src/routes/index.ts`.
+`access-permissions`, `access-devices`, `device-sync`, `access-events`, `me`
+y `dashboard`. Todos se montan bajo `/api/v1` desde `src/routes/index.ts`.
 
 ## Responsabilidad de cada aplicacion
 
@@ -62,8 +65,10 @@ Modulos implementados en `apps/api/src/modules`: `health`, `openapi`, `auth`,
 
 - Expone los contratos REST/JSON versionados en `/api/v1`.
 - Valida entradas con Zod y centraliza errores en un formato uniforme.
-- Aplica autenticacion con Supabase Auth y autorizacion por roles
-  (`admin`, `operator`, `auditor`) mediante middlewares.
+- Aplica autenticacion con Supabase Auth, aprovisionamiento automatico de
+  cuentas administrativas y de empleados en Supabase Auth mediante
+  `SUPABASE_SERVICE_ROLE_KEY`, y autorizacion por roles (`admin`, `operator`,
+  `auditor`, `viewer`) mediante middlewares.
 - Es la unica capa con acceso directo a PostgreSQL via Prisma.
 - Atiende la sincronizacion de los dispositivos fisicos con credenciales
   propias (`<tokenId>.<secret>`).
@@ -78,7 +83,10 @@ Modulos implementados en `apps/api/src/modules`: `health`, `openapi`, `auth`,
 ### App movil (`apps/mobile`)
 
 - Uso de empleados autenticados.
-- Historial personal de accesos y detalle de eventos propios.
+- Historial personal de accesos con filtros, detalle de eventos propios,
+  consulta de permisos y horarios vigentes, perfil laboral y tarjetas RFID
+  (incluido reporte de tarjeta extraviada) y recuperacion/cambio de contraseña
+  con Supabase Auth.
 - Nunca puede consultar datos de otros empleados ni ejecutar funciones
   administrativas.
 - Requiere Internet.
@@ -86,9 +94,9 @@ Modulos implementados en `apps/api/src/modules`: `health`, `openapi`, `auth`,
 ### `packages/shared`
 
 - Tipos y constantes de contrato compartidos. Sin logica de negocio ni
-  dependencias de runtime. La API ya consume los tipos de salud,
-  sincronizacion, DTO administrativos y dashboard; los clientes adoptaran los
-  mismos contratos.
+  dependencias de runtime. Los tipos de salud, sincronizacion, DTO
+  administrativos, dashboard y autoservicio (`/me/*`) ya son consumidos por la
+  API, la web administrativa y la app movil.
 
 ## Comunicacion clientes-backend
 
