@@ -1,6 +1,7 @@
 import type {
   CredentialStatus,
   EmployeeStatus,
+  MyCredentialSummaryDto,
   MyProfileResponseDto,
 } from '@scaccess/shared'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -16,7 +17,9 @@ import {
 } from 'react-native'
 
 import { getMyProfile } from '../api/meApi'
+import { ChangePasswordModal } from '../components/ChangePasswordModal'
 import { EmptyState } from '../components/EmptyState'
+import { ReportLostCardModal } from '../components/ReportLostCardModal'
 import { ThemeToggleButton } from '../components/ThemeToggleButton'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
@@ -129,6 +132,10 @@ export function ProfileScreen() {
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [slowStart, setSlowStart] = useState(false)
+  const [credentialToReport, setCredentialToReport] =
+    useState<MyCredentialSummaryDto | null>(null)
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false)
+  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null)
   const isMountedRef = useRef(true)
 
   useEffect(() => {
@@ -172,6 +179,7 @@ export function ProfileScreen() {
   const refresh = useCallback(async () => {
     setRefreshing(true)
     setError(null)
+    setFeedbackMessage(null)
     try {
       const data = await getMyProfile()
       if (!isMountedRef.current) {
@@ -251,33 +259,51 @@ export function ProfileScreen() {
   const employeeStatusTokens = getEmployeeStatusTokens(employee.status, colors)
 
   return (
-    <ScrollView
-      style={styles.root}
-      contentContainerStyle={styles.content}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => void refresh()}
-          tintColor={colors.brand}
-          colors={[colors.brand]}
-        />
-      }
-    >
-      {error !== null ? (
-        <View style={styles.inlineErrorBanner} role="alert">
-          <Text style={styles.inlineErrorText}>{error}</Text>
-          <Pressable
-            onPress={() => void refresh()}
-            accessibilityRole="button"
-            style={({ pressed }) => [
-              styles.retryButton,
-              pressed && styles.retryButtonPressed,
-            ]}
-          >
-            <Text style={styles.retryButtonText}>Reintentar</Text>
-          </Pressable>
-        </View>
-      ) : null}
+    <>
+      <ScrollView
+        style={styles.root}
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void refresh()}
+            tintColor={colors.brand}
+            colors={[colors.brand]}
+          />
+        }
+      >
+        {error !== null ? (
+          <View style={styles.inlineErrorBanner} role="alert">
+            <Text style={styles.inlineErrorText}>{error}</Text>
+            <Pressable
+              onPress={() => void refresh()}
+              accessibilityRole="button"
+              style={({ pressed }) => [
+                styles.retryButton,
+                pressed && styles.retryButtonPressed,
+              ]}
+            >
+              <Text style={styles.retryButtonText}>Reintentar</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {feedbackMessage !== null ? (
+          <View style={styles.feedbackBanner}>
+            <Text style={styles.feedbackBannerText}>{feedbackMessage}</Text>
+            <Pressable
+              onPress={() => setFeedbackMessage(null)}
+              accessibilityRole="button"
+              accessibilityLabel="Cerrar aviso"
+              style={({ pressed }) => [
+                styles.feedbackCloseButton,
+                pressed && styles.feedbackCloseButtonPressed,
+              ]}
+            >
+              <Text style={styles.feedbackCloseText}>✕</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
       <View style={styles.card}>
         <Text style={styles.sectionLabel} accessibilityRole="header">
@@ -399,6 +425,39 @@ export function ProfileScreen() {
                     styles={styles}
                   />
 
+                  {cred.status !== 'active' && cred.deactivatedAt !== null ? (
+                    <ProfileRow
+                      label="Desactivada"
+                      value={formatDateTime(cred.deactivatedAt)}
+                      styles={styles}
+                    />
+                  ) : null}
+
+                  {typeof cred.deactivationReason === 'string' &&
+                  cred.deactivationReason.trim().length > 0 ? (
+                    <ProfileRow
+                      label="Motivo"
+                      value={cred.deactivationReason}
+                      styles={styles}
+                    />
+                  ) : null}
+
+                  {cred.status === 'active' ? (
+                    <Pressable
+                      onPress={() => setCredentialToReport(cred)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Reportar extravío de ${cred.label ?? 'tarjeta RFID'}`}
+                      style={({ pressed }) => [
+                        styles.reportLostButton,
+                        pressed && styles.reportLostButtonPressed,
+                      ]}
+                    >
+                      <Text style={styles.reportLostButtonText}>
+                        Reportar extravío
+                      </Text>
+                    </Pressable>
+                  ) : null}
+
                   {showInactiveNotice ? (
                     <Text style={styles.credentialNotice}>
                       Contacta a un administrador para reposición o reactivación.
@@ -441,6 +500,20 @@ export function ProfileScreen() {
         </View>
 
         <Pressable
+          onPress={() => setChangePasswordOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Cambiar contraseña"
+          style={({ pressed }) => [
+            styles.changePasswordButton,
+            pressed && styles.changePasswordButtonPressed,
+          ]}
+        >
+          <Text style={styles.changePasswordButtonText}>
+            Cambiar contraseña
+          </Text>
+        </Pressable>
+
+        <Pressable
           onPress={handleSignOut}
           accessibilityRole="button"
           accessibilityLabel="Cerrar sesión"
@@ -453,7 +526,37 @@ export function ProfileScreen() {
           <Text style={styles.signOutButtonText}>Cerrar sesión</Text>
         </Pressable>
       </View>
-    </ScrollView>
+      </ScrollView>
+
+      <ReportLostCardModal
+        visible={credentialToReport !== null}
+        credential={credentialToReport}
+        onClose={() => setCredentialToReport(null)}
+        onReported={(updated) => {
+          setProfile((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  credentials: prev.credentials.map((item) =>
+                    item.id === updated.id ? updated : item,
+                  ),
+                }
+              : prev,
+          )
+          setFeedbackMessage(
+            'Tarjeta reportada como extraviada. El bloqueo se aplicará en los lectores.',
+          )
+        }}
+      />
+
+      <ChangePasswordModal
+        visible={changePasswordOpen}
+        onClose={() => setChangePasswordOpen(false)}
+        onSuccess={() =>
+          setFeedbackMessage('Tu contraseña se actualizó correctamente.')
+        }
+      />
+    </>
   )
 }
 
@@ -520,6 +623,39 @@ function createStyles(colors: ThemeColors) {
       fontSize: 12,
       fontWeight: '700',
       color: colors.deniedText,
+    },
+    feedbackBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      backgroundColor: colors.grantedSoft,
+      borderColor: colors.grantedBorder,
+      borderWidth: 1,
+      borderRadius: radii.md,
+      padding: spacing.md,
+    },
+    feedbackBannerText: {
+      flex: 1,
+      fontSize: 13,
+      lineHeight: 18,
+      color: colors.grantedText,
+      fontWeight: '500',
+    },
+    feedbackCloseButton: {
+      width: 28,
+      height: 28,
+      borderRadius: radii.pill,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    feedbackCloseButtonPressed: {
+      backgroundColor: colors.grantedBorder,
+    },
+    feedbackCloseText: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.grantedText,
     },
     card: {
       backgroundColor: colors.surface,
@@ -655,6 +791,26 @@ function createStyles(colors: ThemeColors) {
       fontWeight: '500',
       color: colors.deniedText,
     },
+    reportLostButton: {
+      minHeight: 40,
+      borderRadius: radii.md,
+      backgroundColor: colors.deniedSoft,
+      borderColor: colors.deniedBorder,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.xs + 2,
+      marginTop: spacing.xs,
+    },
+    reportLostButtonPressed: {
+      opacity: 0.85,
+    },
+    reportLostButtonText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.deniedText,
+    },
     themeRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -663,6 +819,25 @@ function createStyles(colors: ThemeColors) {
       borderTopWidth: 1,
       borderTopColor: colors.borderSubtle,
       paddingTop: spacing.md,
+    },
+    changePasswordButton: {
+      minHeight: 46,
+      borderRadius: radii.md,
+      backgroundColor: colors.surfaceElevated,
+      borderColor: colors.borderStrong,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.sm + 2,
+    },
+    changePasswordButtonPressed: {
+      backgroundColor: colors.surfaceHover,
+    },
+    changePasswordButtonText: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: colors.textPrimary,
     },
     signOutButton: {
       minHeight: 46,

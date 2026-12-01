@@ -12,7 +12,11 @@ import type { ReactNode } from 'react'
 
 import { getMe } from '../api/authApi'
 import { supabase } from '../config/supabase'
-import { toSignInMessage } from '../utils/errorMessages'
+import {
+  toChangePasswordError,
+  toPasswordRecoveryError,
+  toSignInMessage,
+} from '../utils/errorMessages'
 
 /**
  * Estado global de autenticacion de la app movil.
@@ -28,6 +32,8 @@ export interface AuthContextValue {
   error: string | null
   signIn: (email: string, password: string) => Promise<void>
   signOut: () => Promise<void>
+  requestPasswordReset: (email: string) => Promise<void>
+  updatePassword: (newPassword: string) => Promise<void>
   clearError: () => void
 }
 
@@ -134,13 +140,57 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  const requestPasswordReset = useCallback(async (email: string) => {
+    try {
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(
+        email.trim(),
+      )
+      if (resetError) {
+        throw resetError
+      }
+    } catch (err) {
+      throw new Error(toPasswordRecoveryError(err), { cause: err })
+    }
+  }, [])
+
+  const updatePassword = useCallback(async (newPassword: string) => {
+    try {
+      const { error: updateError } = await supabase.auth.updateUser({
+        password: newPassword,
+      })
+      if (updateError) {
+        throw updateError
+      }
+    } catch (err) {
+      throw new Error(toChangePasswordError(err), { cause: err })
+    }
+  }, [])
+
   const clearError = useCallback(() => {
     setError(null)
   }, [])
 
   const value = useMemo<AuthContextValue>(
-    () => ({ status, userAccount, error, signIn, signOut, clearError }),
-    [status, userAccount, error, signIn, signOut, clearError],
+    () => ({
+      status,
+      userAccount,
+      error,
+      signIn,
+      signOut,
+      requestPasswordReset,
+      updatePassword,
+      clearError,
+    }),
+    [
+      status,
+      userAccount,
+      error,
+      signIn,
+      signOut,
+      requestPasswordReset,
+      updatePassword,
+      clearError,
+    ],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

@@ -1,4 +1,8 @@
-import type { MyPermissionsResponseDto, MyProfileResponseDto } from '@scaccess/shared'
+import type {
+  MyPermissionsResponseDto,
+  MyProfileResponseDto,
+  ReportLostCredentialResponseDto,
+} from '@scaccess/shared'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { mockApiFetch } = vi.hoisted(() => ({
@@ -9,7 +13,11 @@ vi.mock('../src/api/httpClient', () => ({
   apiFetch: mockApiFetch,
 }))
 
-import { getMyProfile, listMyPermissions } from '../src/api/meApi'
+import {
+  getMyProfile,
+  listMyPermissions,
+  reportMyCredentialLost,
+} from '../src/api/meApi'
 
 const sampleProfile: MyProfileResponseDto = {
   account: {
@@ -67,6 +75,18 @@ const samplePermissions: MyPermissionsResponseDto = {
   ],
 }
 
+const sampleLostResponse: ReportLostCredentialResponseDto = {
+  credential: {
+    id: 'cred-1',
+    cardUid: '04A1B2C3D4E5F6',
+    label: 'Tarjeta principal',
+    status: 'lost',
+    issuedAt: '2025-02-01T00:00:00.000Z',
+    deactivatedAt: '2026-11-26T12:00:00.000Z',
+    deactivationReason: 'Extraviada en laboratorio',
+  },
+}
+
 describe('meApi', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -98,5 +118,38 @@ describe('meApi', () => {
     mockApiFetch.mockResolvedValueOnce(samplePermissions)
     await listMyPermissions({ activeOnly: false })
     expect(mockApiFetch).toHaveBeenCalledWith('/me/permissions?activeOnly=false')
+  })
+
+  it('envia POST a /me/credentials/:id/report-lost con reason recortado cuando se proporciona', async () => {
+    mockApiFetch.mockResolvedValueOnce(sampleLostResponse)
+
+    const result = await reportMyCredentialLost('cred/1?special=true', {
+      reason: '  Extraviada en laboratorio  ',
+    })
+
+    expect(mockApiFetch).toHaveBeenCalledWith(
+      `/me/credentials/${encodeURIComponent('cred/1?special=true')}/report-lost`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'Extraviada en laboratorio' }),
+      },
+    )
+    expect(result).toEqual(sampleLostResponse)
+  })
+
+  it('envia cuerpo vacio {} cuando reason se omite o contiene solo espacios', async () => {
+    mockApiFetch.mockResolvedValueOnce(sampleLostResponse)
+    await reportMyCredentialLost('cred-1')
+    expect(mockApiFetch).toHaveBeenCalledWith('/me/credentials/cred-1/report-lost', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    })
+
+    mockApiFetch.mockResolvedValueOnce(sampleLostResponse)
+    await reportMyCredentialLost('cred-1', { reason: '   \n\t  ' })
+    expect(mockApiFetch).toHaveBeenLastCalledWith('/me/credentials/cred-1/report-lost', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    })
   })
 })

@@ -185,3 +185,98 @@ export function toPermissionsError(error: unknown): string {
 
   return 'No se pudieron cargar tus permisos. Inténtalo de nuevo.'
 }
+
+/** Traduce errores al reportar como extraviada una credencial RFID propia. */
+export function toReportLostCredentialError(error: unknown): string {
+  if (error instanceof MobileApiError) {
+    if (error.status === 401) {
+      return 'Tu sesión expiró. Cierra sesión e ingresa de nuevo.'
+    }
+    if (error.status === 403) {
+      return 'Esta cuenta no tiene permiso para reportar tarjetas.'
+    }
+    if (error.status === 404) {
+      return 'No se encontró la tarjeta RFID en tu cuenta.'
+    }
+    if (error.status === 409) {
+      return 'Esta tarjeta ya no está activa o ya fue reportada.'
+    }
+    if (error.status === 400) {
+      return 'Los datos del reporte no son válidos. Revisa el motivo e inténtalo de nuevo.'
+    }
+    if (error.status === 0 && error.code === 'TIMEOUT') {
+      return 'El servidor tardó demasiado en responder. Inténtalo de nuevo.'
+    }
+    if (error.status === 0) {
+      return 'Sin conexión a Internet. Revisa tu conexión e inténtalo de nuevo.'
+    }
+    if (error.status >= 500) {
+      return 'El servidor encontró un error al reportar la tarjeta. Inténtalo de nuevo.'
+    }
+    return 'No se pudo reportar la tarjeta como extraviada. Inténtalo de nuevo.'
+  }
+
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  if (looksLikeNetworkFailure(message)) {
+    return 'Sin conexión o el servidor tarda en responder. Inténtalo de nuevo.'
+  }
+
+  return 'No se pudo reportar la tarjeta como extraviada. Inténtalo de nuevo.'
+}
+
+/** Traduce errores al solicitar el correo de recuperacion de contrasena en Supabase Auth. */
+export function toPasswordRecoveryError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  const lower = message.toLowerCase()
+
+  if (
+    lower.includes('too many requests') ||
+    lower.includes('rate limit') ||
+    lower.includes('for security purposes')
+  ) {
+    return 'Espera unos momentos antes de solicitar otro enlace de recuperación.'
+  }
+
+  if (looksLikeNetworkFailure(lower)) {
+    return 'Sin conexión a Internet. Revisa tu conexión e inténtalo de nuevo.'
+  }
+
+  return 'No se pudo enviar el correo de recuperación. Inténtalo de nuevo.'
+}
+
+/** Traduce errores al actualizar la contrasena del usuario autenticado en Supabase Auth. */
+export function toChangePasswordError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  const lower = message.toLowerCase()
+
+  if (
+    lower.includes('same_password') ||
+    lower.includes('different from the old password') ||
+    lower.includes('should be different')
+  ) {
+    return 'La nueva contraseña debe ser distinta a la actual.'
+  }
+
+  if (lower.includes('weak_password') || lower.includes('password should be at least')) {
+    return 'La contraseña es demasiado débil. Usa al menos 8 caracteres.'
+  }
+
+  if (
+    lower.includes('not authenticated') ||
+    lower.includes('session') ||
+    lower.includes('jwt') ||
+    lower.includes('expired')
+  ) {
+    return 'Tu sesión expiró. Inicia sesión de nuevo para cambiar tu contraseña.'
+  }
+
+  if (lower.includes('too many requests') || lower.includes('rate limit')) {
+    return 'Demasiados intentos. Espera un momento e inténtalo de nuevo.'
+  }
+
+  if (looksLikeNetworkFailure(lower)) {
+    return 'Sin conexión a Internet. Revisa tu conexión e inténtalo de nuevo.'
+  }
+
+  return 'No se pudo actualizar tu contraseña. Inténtalo de nuevo.'
+}
