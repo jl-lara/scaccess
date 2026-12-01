@@ -45,16 +45,40 @@ export const employeeListQuerySchema = paginationQuerySchema.extend({
   search: z.string().trim().min(1).max(100).optional(),
 })
 
-export const createEmployeeBodySchema = z.object({
-  employeeCode: employeeCodeSchema,
-  firstName: personNameSchema,
-  lastName: personNameSchema,
-  email: z.string().trim().email().max(320).nullish(),
-  department: textWithLetterSchema.nullish(),
-  position: textWithLetterSchema.nullish(),
-  status: employeeStatusSchema.optional(),
-  hiredAt: z.coerce.date().nullish(),
-})
+export const createEmployeeBodySchema = z
+  .object({
+    employeeCode: employeeCodeSchema,
+    firstName: personNameSchema,
+    lastName: personNameSchema,
+    email: z.string().trim().email().max(320).nullish(),
+    department: textWithLetterSchema.nullish(),
+    position: textWithLetterSchema.nullish(),
+    status: employeeStatusSchema.optional(),
+    hiredAt: z.coerce.date().nullish(),
+    createAccount: z.boolean().optional(),
+    accountPassword: z
+      .string()
+      .min(8, 'Password must be at least 8 characters')
+      .max(128)
+      .optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.createAccount === true && !value.email) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['email'],
+        message: 'Email is required when createAccount is enabled',
+      })
+    }
+
+    if (value.accountPassword !== undefined && value.createAccount !== true) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['accountPassword'],
+        message: 'accountPassword requires createAccount to be enabled',
+      })
+    }
+  })
 
 export const updateEmployeeBodySchema = z
   .object({

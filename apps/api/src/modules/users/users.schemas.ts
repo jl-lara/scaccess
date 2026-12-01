@@ -18,13 +18,19 @@ export const userIdParamsSchema = z.object({
 
 export type UserIdParams = z.infer<typeof userIdParamsSchema>
 
-export const createUserSchema = z.object({
-  authUserId: z.uuid(),
-  email: z.email().max(320),
-  employeeId: z.uuid().nullable().optional(),
-  status: accountStatusSchema.optional(),
-  roleCodes: z.array(roleCodeSchema).max(20).optional(),
-})
+export const createUserSchema = z
+  .object({
+    authUserId: z.uuid().optional(),
+    password: z.string().min(8, 'Password must be at least 8 characters').max(128).optional(),
+    email: z.email().max(320),
+    employeeId: z.uuid().nullable().optional(),
+    status: accountStatusSchema.optional(),
+    roleCodes: z.array(roleCodeSchema).max(20).optional(),
+  })
+  .refine((value) => !(value.authUserId && value.password), {
+    message: 'Provide either authUserId or password, not both',
+    path: ['password'],
+  })
 
 export type CreateUserBody = z.infer<typeof createUserSchema>
 

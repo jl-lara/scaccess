@@ -1,5 +1,15 @@
-import type { AccountStatus, PaginatedResponse, UserAccountDto } from '@scaccess/shared'
+import type {
+  AccountStatus,
+  PaginatedResponse,
+  ProvisionedUserAccountDto,
+  UserAccountDto,
+} from '@scaccess/shared'
 import { getPrismaClient } from '../../config/prisma.js'
+import {
+  generateTemporaryPassword,
+  getSupabaseAdminClient,
+  rollbackAuthUser,
+} from '../../config/supabaseAdmin.js'
 import type { Prisma } from '../../generated/prisma/client.js'
 import { ApiError } from '../../utils/ApiError.js'
 import {
@@ -24,7 +34,8 @@ export interface ListUsersFilters extends PaginationQuery {
 }
 
 export interface CreateUserInput {
-  authUserId: string
+  authUserId?: string
+  password?: string
   email: string
   employeeId?: string | null
   status?: AccountStatus
@@ -153,14 +164,16 @@ function isUniqueConstraintError(error: unknown): boolean {
 export async function createUser(
   input: CreateUserInput,
   currentUserId: string,
-): Promise<UserAccountDto> {
+): Promise<ProvisionedUserAccountDto> {
   const prisma = getPrismaClient()
 
   const [accountByAuthUserId, accountByEmail, accountByEmployeeId] = await Promise.all([
-    prisma.userAccount.findUnique({
-      where: { authUserId: input.authUserId },
-      select: { id: true },
-    }),
+    input.authUserId !== undefined
+      ? prisma.userAccount.findUnique({
+          where: { authUserId: input.authUserId },
+          select: { id: true },
+        })
+      : Promise.resolve(null),
     prisma.userAccount.findUnique({
       where: { email: input.email },
       select: { id: true },
@@ -191,10 +204,38 @@ export async function createUser(
 
   const roleIds = input.roleCodes ? await resolveRoleIds(input.roleCodes) : []
 
+  let resolvedAuthUserId: string
+  let temporaryPassword: string | undefined
+  let wasProvisioned: boolean
+
+  if (input.authUserId !== undefined) {
+    resolvedAuthUserId = input.authUserId
+    temporaryPassword = undefined
+    wasProvisioned = false
+  } else {
+    let passwordToUse: string
+    if (input.password !== undefined) {
+      passwordToUse = input.password
+      temporaryPassword = undefined
+    } else {
+      temporaryPassword = generateTemporaryPassword()
+      passwordToUse = temporaryPassword
+    }
+
+    const createdAuthUser = await getSupabaseAdminClient().createUser({
+      email: input.email,
+      password: passwordToUse,
+      emailConfirm: true,
+    })
+
+    resolvedAuthUserId = createdAuthUser.id
+    wasProvisioned = true
+  }
+
   try {
     const account = await prisma.userAccount.create({
       data: {
-        authUserId: input.authUserId,
+        authUserId: resolvedAuthUserId,
         email: input.email,
         employeeId: input.employeeId ?? null,
         ...(input.status ? { status: input.status } : {}),
@@ -212,8 +253,13 @@ export async function createUser(
       include: userAccountInclude,
     })
 
-    return toUserAccountDto(account)
+    const dto = toUserAccountDto(account)
+    return temporaryPassword !== undefined ? { ...dto, temporaryPassword } : dto
   } catch (error) {
+    if (wasProvisioned) {
+      await rollbackAuthUser(resolvedAuthUserId)
+    }
+
     if (isUniqueConstraintError(error)) {
       throw ApiError.conflict('User account conflicts with an existing record')
     }
