@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 
 import { MobileApiError } from '../src/api/MobileApiError'
 import {
+  toChangePasswordError,
   toDetailError,
   toHistoryError,
+  toPasswordRecoveryError,
   toPermissionsError,
   toProfileError,
+  toReportLostCredentialError,
   toSignInMessage,
 } from '../src/utils/errorMessages'
 
@@ -154,6 +157,98 @@ describe('errorMessages', () => {
       )
       expect(toPermissionsError(new Error('unexpected'))).toBe(
         'No se pudieron cargar tus permisos. Inténtalo de nuevo.',
+      )
+    })
+  })
+
+  describe('toReportLostCredentialError', () => {
+    it('traduce 401, 403, 404, 409, 400, timeout, red, 500, TypeError y fallback', () => {
+      expect(toReportLostCredentialError(new MobileApiError(401, 'UNAUTHORIZED', 'expired'))).toBe(
+        'Tu sesión expiró. Cierra sesión e ingresa de nuevo.',
+      )
+      expect(toReportLostCredentialError(new MobileApiError(403, 'FORBIDDEN', 'forbidden'))).toBe(
+        'Esta cuenta no tiene permiso para reportar tarjetas.',
+      )
+      expect(toReportLostCredentialError(new MobileApiError(404, 'NOT_FOUND', 'missing'))).toBe(
+        'No se encontró la tarjeta RFID en tu cuenta.',
+      )
+      expect(toReportLostCredentialError(new MobileApiError(409, 'CONFLICT', 'already lost'))).toBe(
+        'Esta tarjeta ya no está activa o ya fue reportada.',
+      )
+      expect(toReportLostCredentialError(new MobileApiError(400, 'BAD_REQUEST', 'invalid'))).toBe(
+        'Los datos del reporte no son válidos. Revisa el motivo e inténtalo de nuevo.',
+      )
+      expect(toReportLostCredentialError(new MobileApiError(0, 'TIMEOUT', 't'))).toBe(
+        'El servidor tardó demasiado en responder. Inténtalo de nuevo.',
+      )
+      expect(toReportLostCredentialError(new MobileApiError(0, 'NETWORK_ERROR', 'n'))).toBe(
+        'Sin conexión a Internet. Revisa tu conexión e inténtalo de nuevo.',
+      )
+      expect(
+        toReportLostCredentialError(new MobileApiError(500, 'INTERNAL_SERVER_ERROR', 'e')),
+      ).toBe('El servidor encontró un error al reportar la tarjeta. Inténtalo de nuevo.')
+      expect(
+        toReportLostCredentialError(new MobileApiError(422, 'UNPROCESSABLE_ENTITY', 'other')),
+      ).toBe('No se pudo reportar la tarjeta como extraviada. Inténtalo de nuevo.')
+      expect(toReportLostCredentialError(new TypeError('Network request failed'))).toBe(
+        'Sin conexión o el servidor tarda en responder. Inténtalo de nuevo.',
+      )
+      expect(toReportLostCredentialError(new Error('unexpected'))).toBe(
+        'No se pudo reportar la tarjeta como extraviada. Inténtalo de nuevo.',
+      )
+    })
+  })
+
+  describe('toPasswordRecoveryError', () => {
+    it('traduce limite de intentos, errores de red y fallback generico', () => {
+      expect(toPasswordRecoveryError(new Error('Too many requests'))).toBe(
+        'Espera unos momentos antes de solicitar otro enlace de recuperación.',
+      )
+      expect(toPasswordRecoveryError(new Error('Email rate limit exceeded'))).toBe(
+        'Espera unos momentos antes de solicitar otro enlace de recuperación.',
+      )
+      expect(
+        toPasswordRecoveryError(
+          new Error('For security purposes, you can only request this after 60 seconds.'),
+        ),
+      ).toBe('Espera unos momentos antes de solicitar otro enlace de recuperación.')
+      expect(toPasswordRecoveryError(new TypeError('Network request failed'))).toBe(
+        'Sin conexión a Internet. Revisa tu conexión e inténtalo de nuevo.',
+      )
+      expect(toPasswordRecoveryError(new Error('unexpected'))).toBe(
+        'No se pudo enviar el correo de recuperación. Inténtalo de nuevo.',
+      )
+    })
+  })
+
+  describe('toChangePasswordError', () => {
+    it('traduce contraseña repetida, contraseña debil, sesion expirada, rate limit, red y fallback', () => {
+      expect(toChangePasswordError(new Error('same_password'))).toBe(
+        'La nueva contraseña debe ser distinta a la actual.',
+      )
+      expect(
+        toChangePasswordError(new Error('New password should be different from the old password')),
+      ).toBe('La nueva contraseña debe ser distinta a la actual.')
+      expect(toChangePasswordError(new Error('weak_password'))).toBe(
+        'La contraseña es demasiado débil. Usa al menos 8 caracteres.',
+      )
+      expect(toChangePasswordError(new Error('Password should be at least 8 characters'))).toBe(
+        'La contraseña es demasiado débil. Usa al menos 8 caracteres.',
+      )
+      expect(toChangePasswordError(new Error('Auth session missing'))).toBe(
+        'Tu sesión expiró. Inicia sesión de nuevo para cambiar tu contraseña.',
+      )
+      expect(toChangePasswordError(new Error('Invalid JWT'))).toBe(
+        'Tu sesión expiró. Inicia sesión de nuevo para cambiar tu contraseña.',
+      )
+      expect(toChangePasswordError(new Error('Too many requests'))).toBe(
+        'Demasiados intentos. Espera un momento e inténtalo de nuevo.',
+      )
+      expect(toChangePasswordError(new TypeError('Network request failed'))).toBe(
+        'Sin conexión a Internet. Revisa tu conexión e inténtalo de nuevo.',
+      )
+      expect(toChangePasswordError(new Error('unexpected'))).toBe(
+        'No se pudo actualizar tu contraseña. Inténtalo de nuevo.',
       )
     })
   })
