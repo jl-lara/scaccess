@@ -8,6 +8,7 @@ import {
   type AccountStatus,
   type ApiErrorBody,
   type AreaDto,
+  type CreatedEmployeeDto,
   type CredentialDto,
   type CredentialStatus,
   type DashboardSummaryDto,
@@ -18,6 +19,7 @@ import {
   type EmployeeStatus,
   type HealthCheckResponse,
   type PaginatedResponse,
+  type ProvisionedUserAccountDto,
   type RoleDto,
   type UserAccountDto,
 } from '@scaccess/shared'
@@ -37,6 +39,10 @@ const API_ERROR_MESSAGES: Record<string, string> = {
   VALIDATION_ERROR: 'Revisa los datos capturados: hay campos inválidos o incompletos.',
   PAYLOAD_TOO_LARGE: 'La información enviada es demasiado grande.',
   INTERNAL_SERVER_ERROR: 'El servidor encontró un error. Intenta de nuevo en unos segundos.',
+  AUTH_PROVISIONING_UNAVAILABLE:
+    'El aprovisionamiento automático de cuentas no está configurado en el servidor.',
+  AUTH_PROVIDER_ERROR:
+    'No se pudo crear el usuario en Supabase Auth. Intenta de nuevo en unos momentos.',
 }
 
 const SERVER_MESSAGE_TRANSLATIONS: ReadonlyArray<[RegExp, string]> = [
@@ -70,6 +76,18 @@ const SERVER_MESSAGE_TRANSLATIONS: ReadonlyArray<[RegExp, string]> = [
   [
     /validto cannot exceed 5 years/i,
     'La vigencia del permiso no puede exceder 5 años hacia el futuro.',
+  ],
+  [
+    /email is already registered in supabase auth/i,
+    'Ese correo ya está registrado en Supabase Auth.',
+  ],
+  [
+    /email is required when createaccount is enabled/i,
+    'Debes capturar un correo electrónico para crear la cuenta de acceso.',
+  ],
+  [
+    /provide either authuserid or password/i,
+    'Indica un UUID existente o una contraseña nueva, pero no ambos.',
   ],
 ]
 
@@ -284,7 +302,9 @@ export const api = {
     position?: string | null
     status?: EmployeeStatus
     hiredAt?: string | null
-  }) => apiRequest<EmployeeDto>('/employees', { method: 'POST', body }),
+    createAccount?: boolean
+    accountPassword?: string
+  }) => apiRequest<CreatedEmployeeDto>('/employees', { method: 'POST', body }),
 
   updateEmployee: (
     id: string,
@@ -434,12 +454,13 @@ export const api = {
   }) => apiRequest<PaginatedResponse<UserAccountDto>>('/users', { query: params }),
 
   createUser: (body: {
-    authUserId: string
+    authUserId?: string
     email: string
+    password?: string
     employeeId?: string | null
     status?: AccountStatus
     roleCodes?: string[]
-  }) => apiRequest<UserAccountDto>('/users', { method: 'POST', body }),
+  }) => apiRequest<ProvisionedUserAccountDto>('/users', { method: 'POST', body }),
 
   updateUser: (
     id: string,

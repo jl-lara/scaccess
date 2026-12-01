@@ -10,6 +10,10 @@ import type {
 import { Modal } from '../components/ui/Modal'
 import { NoticeBanner } from '../components/ui/NoticeBanner'
 import { Pagination } from '../components/ui/Pagination'
+import {
+  ProvisionedCredentialsModal,
+  type ProvisionedCredentialsInfo,
+} from '../components/ui/ProvisionedCredentialsModal'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { COLD_START_HINT, TableMessage } from '../components/ui/TableMessage'
 import { useAuth } from '../context/AuthContext'
@@ -43,6 +47,8 @@ export function UsersPage() {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [modal, setModal] = useState<UserModalState>(null)
+  const [provisionedCredentials, setProvisionedCredentials] =
+    useState<ProvisionedCredentialsInfo | null>(null)
 
   const loadUsers = useCallback(async () => {
     if (!isAdmin) {
@@ -118,10 +124,13 @@ export function UsersPage() {
 
   const hasActiveFilters = Boolean(statusFilter || appliedSearch)
 
-  function handleSaved(message: string) {
+  function handleSaved(message: string, credentials?: ProvisionedCredentialsInfo) {
     const wasCreate = modal?.mode === 'create'
     setModal(null)
     setNotice(message)
+    if (credentials) {
+      setProvisionedCredentials(credentials)
+    }
     if (wasCreate && page !== 1) {
       setPage(1)
     } else {
@@ -408,6 +417,13 @@ export function UsersPage() {
           onSaved={handleSaved}
         />
       ) : null}
+
+      {provisionedCredentials ? (
+        <ProvisionedCredentialsModal
+          info={provisionedCredentials}
+          onClose={() => setProvisionedCredentials(null)}
+        />
+      ) : null}
     </div>
   )
 }
@@ -418,7 +434,7 @@ interface UserFormModalProps {
   employees: EmployeeDto[]
   employeeById: Map<string, EmployeeDto>
   onClose: () => void
-  onSaved: (message: string) => void
+  onSaved: (message: string, credentials?: ProvisionedCredentialsInfo) => void
 }
 
 function UserFormModal({
@@ -429,7 +445,9 @@ function UserFormModal({
   onClose,
   onSaved,
 }: UserFormModalProps) {
+  const [linkExistingAuth, setLinkExistingAuth] = useState(false)
   const [authUserId, setAuthUserId] = useState(user?.authUserId ?? '')
+  const [password, setPassword] = useState('')
   const [email, setEmail] = useState(user?.email ?? '')
   const [employeeId, setEmployeeId] = useState(user?.employeeId ?? '')
   const [status, setStatus] = useState<AccountStatus>(user?.status ?? 'active')
@@ -452,14 +470,20 @@ function UserFormModal({
     )
   }
 
+  function handleEmployeeChange(nextEmployeeId: string) {
+    setEmployeeId(nextEmployeeId)
+    if (!user && !email.trim() && nextEmployeeId) {
+      const selectedEmployee = employeeById.get(nextEmployeeId)
+      if (selectedEmployee?.email) {
+        setEmail(selectedEmployee.email)
+      }
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
 
     if (!user) {
-      if (!isValidUuid(authUserId)) {
-        setFormError('Captura el UUID de la cuenta creada en Supabase Auth.')
-        return
-      }
       if (!email.trim()) {
         setFormError('El correo de la cuenta es obligatorio.')
         return
@@ -468,10 +492,19 @@ function UserFormModal({
         setFormError('Ingresa un correo electrónico válido.')
         return
       }
+      if (linkExistingAuth) {
+        if (!isValidUuid(authUserId)) {
+          setFormError('Captura el UUID de la cuenta creada en Supabase Auth.')
+          return
+        }
+      } else if (password && password.length < 8) {
+        setFormError('La contraseña inicial debe tener al menos 8 caracteres.')
+        return
+      }
     }
 
-    if (roleCodes.length === 0) {
-      setFormError('Asigna al menos un rol administrativo a la cuenta.')
+    if (!employeeId && roleCodes.length === 0) {
+      setFormError('Asigna al menos un rol administrativo o vincula un empleado a la cuenta.')
       return
     }
 
@@ -487,14 +520,27 @@ function UserFormModal({
         })
         onSaved('Cuenta actualizada correctamente.')
       } else {
-        await api.createUser({
-          authUserId: authUserId.trim(),
+        const created = await api.createUser({
+          ...(linkExistingAuth
+            ? { authUserId: authUserId.trim() }
+            : password
+              ? { password }
+              : {}),
           email: email.trim(),
           employeeId: employeeId || null,
           status,
           roleCodes,
         })
-        onSaved('Cuenta creada correctamente.')
+        if (created.temporaryPassword) {
+          onSaved('Cuenta creada correctamente.', {
+            title: 'Cuenta de usuario creada',
+            subtitle: 'Usuario aprovisionado en Supabase Auth y vinculado a la consola.',
+            email: created.email,
+            temporaryPassword: created.temporaryPassword,
+          })
+        } else {
+          onSaved('Cuenta creada correctamente.')
+        }
       }
     } catch (err) {
       setFormError(getErrorMessage(err, 'No se pudo guardar la cuenta.'))
@@ -508,7 +554,7 @@ function UserFormModal({
       description={
         user
           ? 'Actualiza el estado, el empleado vinculado o los roles. El correo y la identidad de Supabase Auth no se modifican desde aquí.'
-          : 'La cuenta debe existir primero en Supabase Auth. Captura su UUID para vincularla con esta consola.'
+          : 'El servidor crea automáticamente el usuario en Supabase Auth y lo vincula con los roles seleccionados.'
       }
       size="wide"
       onClose={onClose}
@@ -544,26 +590,6 @@ function UserFormModal({
             {!user ? (
               <>
                 <div className="form-field">
-                  <label className="form-label" htmlFor="user-form-auth-id">
-                    UUID de Supabase Auth
-                  </label>
-                  <input
-                    id="user-form-auth-id"
-                    name="authUserId"
-                    className="input-control mono-text"
-                    value={authUserId}
-                    onChange={(event) => setAuthUserId(event.target.value)}
-                    placeholder="00000000-0000-4000-8000-000000000000"
-                    autoComplete="off"
-                    spellCheck={false}
-                    aria-describedby="user-form-auth-id-hint"
-                    required
-                  />
-                  <span className="form-hint" id="user-form-auth-id-hint">
-                    No es el correo ni el identificador interno de esta consola.
-                  </span>
-                </div>
-                <div className="form-field">
                   <label className="form-label" htmlFor="user-form-email">
                     Correo electrónico
                   </label>
@@ -581,6 +607,76 @@ function UserFormModal({
                     required
                   />
                 </div>
+
+                {!linkExistingAuth ? (
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="user-form-password">
+                      Contraseña inicial (opcional)
+                    </label>
+                    <input
+                      id="user-form-password"
+                      name="password"
+                      className="input-control"
+                      type="password"
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      maxLength={128}
+                      autoComplete="new-password"
+                      placeholder="Dejar vacío para generar contraseña temporal"
+                      aria-describedby="user-form-password-hint"
+                    />
+                    <span className="form-hint" id="user-form-password-hint">
+                      Si la dejas vacía, el servidor generará una contraseña temporal segura y se
+                      mostrará una sola vez.
+                    </span>
+                  </div>
+                ) : null}
+
+                <div className="form-field form-field-full">
+                  <label className="checkbox-item" htmlFor="user-form-link-existing">
+                    <input
+                      id="user-form-link-existing"
+                      name="linkExistingAuth"
+                      type="checkbox"
+                      checked={linkExistingAuth}
+                      onChange={(event) => {
+                        const checked = event.target.checked
+                        setLinkExistingAuth(checked)
+                        if (checked) {
+                          setPassword('')
+                        } else {
+                          setAuthUserId('')
+                        }
+                      }}
+                    />
+                    <span className="checkbox-copy">
+                      <span>Vincular un UUID existente de Supabase Auth (avanzado)</span>
+                    </span>
+                  </label>
+                </div>
+
+                {linkExistingAuth ? (
+                  <div className="form-field form-field-full">
+                    <label className="form-label" htmlFor="user-form-auth-id">
+                      UUID de Supabase Auth
+                    </label>
+                    <input
+                      id="user-form-auth-id"
+                      name="authUserId"
+                      className="input-control mono-text"
+                      value={authUserId}
+                      onChange={(event) => setAuthUserId(event.target.value)}
+                      placeholder="00000000-0000-4000-8000-000000000000"
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-describedby="user-form-auth-id-hint"
+                      required
+                    />
+                    <span className="form-hint" id="user-form-auth-id-hint">
+                      No es el correo ni el identificador interno de esta consola.
+                    </span>
+                  </div>
+                ) : null}
               </>
             ) : null}
 
@@ -593,7 +689,7 @@ function UserFormModal({
                 name="employeeId"
                 className="select-control"
                 value={employeeId}
-                onChange={(event) => setEmployeeId(event.target.value)}
+                onChange={(event) => handleEmployeeChange(event.target.value)}
                 aria-describedby="user-form-employee-hint"
               >
                 <option value="">Sin empleado vinculado</option>

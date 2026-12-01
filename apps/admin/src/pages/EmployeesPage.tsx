@@ -4,6 +4,10 @@ import type { EmployeeDto, EmployeeStatus, PaginationMeta } from '@scaccess/shar
 import { Modal } from '../components/ui/Modal'
 import { NoticeBanner } from '../components/ui/NoticeBanner'
 import { Pagination } from '../components/ui/Pagination'
+import {
+  ProvisionedCredentialsModal,
+  type ProvisionedCredentialsInfo,
+} from '../components/ui/ProvisionedCredentialsModal'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { COLD_START_HINT, TableMessage } from '../components/ui/TableMessage'
 import { useAuth } from '../context/AuthContext'
@@ -50,6 +54,8 @@ export function EmployeesPage() {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [modal, setModal] = useState<EmployeeModalState>(null)
+  const [provisionedCredentials, setProvisionedCredentials] =
+    useState<ProvisionedCredentialsInfo | null>(null)
 
   const loadEmployees = useCallback(async () => {
     setLoading(true)
@@ -123,10 +129,13 @@ export function EmployeesPage() {
 
   const hasActiveFilters = Boolean(statusFilter || appliedDepartment || appliedSearch)
 
-  function handleSaved(message: string) {
+  function handleSaved(message: string, credentials?: ProvisionedCredentialsInfo) {
     const wasCreate = modal?.mode === 'create'
     setModal(null)
     setNotice(message)
+    if (credentials) {
+      setProvisionedCredentials(credentials)
+    }
     if (wasCreate && page !== 1) {
       setPage(1)
     } else {
@@ -393,6 +402,13 @@ export function EmployeesPage() {
           onSaved={handleSaved}
         />
       ) : null}
+
+      {provisionedCredentials ? (
+        <ProvisionedCredentialsModal
+          info={provisionedCredentials}
+          onClose={() => setProvisionedCredentials(null)}
+        />
+      ) : null}
     </div>
   )
 }
@@ -401,7 +417,7 @@ interface EmployeeFormModalProps {
   employee: EmployeeDto | null
   suggestedCode: string
   onClose: () => void
-  onSaved: (message: string) => void
+  onSaved: (message: string, credentials?: ProvisionedCredentialsInfo) => void
 }
 
 function EmployeeFormModal({
@@ -417,6 +433,8 @@ function EmployeeFormModal({
   const [department, setDepartment] = useState(employee?.department ?? '')
   const [position, setPosition] = useState(employee?.position ?? '')
   const [status, setStatus] = useState<EmployeeStatus>(employee?.status ?? 'active')
+  const [createAccount, setCreateAccount] = useState(true)
+  const [accountPassword, setAccountPassword] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
@@ -448,6 +466,16 @@ function EmployeeFormModal({
       setFormError('Ingresa un correo electrónico válido.')
       return
     }
+    if (!employee && createAccount) {
+      if (!trimmedEmail) {
+        setFormError('Captura un correo electrónico para crear la cuenta de acceso, o desmarca la casilla.')
+        return
+      }
+      if (accountPassword && accountPassword.length < 8) {
+        setFormError('La contraseña inicial debe tener al menos 8 caracteres.')
+        return
+      }
+    }
     if (trimmedDept && !hasLetters(trimmedDept)) {
       setFormError('El departamento debe contener al menos una letra.')
       return
@@ -475,8 +503,29 @@ function EmployeeFormModal({
         await api.updateEmployee(employee.id, payload)
         onSaved('Empleado actualizado correctamente.')
       } else {
-        await api.createEmployee(payload)
-        onSaved('Empleado registrado correctamente.')
+        const created = await api.createEmployee({
+          ...payload,
+          ...(createAccount
+            ? {
+                createAccount: true,
+                ...(accountPassword ? { accountPassword } : {}),
+              }
+            : {}),
+        })
+        if (created.provisionedAccount) {
+          if (created.provisionedAccount.temporaryPassword) {
+            onSaved('Empleado y cuenta de acceso creados correctamente.', {
+              title: 'Cuenta de acceso creada',
+              subtitle: `Cuenta de Accesa Móvil para ${created.firstName} ${created.lastName} (${created.employeeCode}).`,
+              email: created.provisionedAccount.account.email,
+              temporaryPassword: created.provisionedAccount.temporaryPassword,
+            })
+          } else {
+            onSaved('Empleado y cuenta de acceso creados correctamente.')
+          }
+        } else {
+          onSaved('Empleado registrado correctamente.')
+        }
       }
     } catch (err) {
       setFormError(getErrorMessage(err, 'No se pudo guardar el empleado.'))
@@ -614,6 +663,59 @@ function EmployeeFormModal({
                 autoComplete="off"
               />
             </div>
+
+            {!employee ? (
+              <>
+                <div className="form-field form-field-full">
+                  <label className="checkbox-item" htmlFor="employee-form-create-account">
+                    <input
+                      id="employee-form-create-account"
+                      name="createAccount"
+                      type="checkbox"
+                      checked={createAccount}
+                      onChange={(event) => {
+                        const checked = event.target.checked
+                        setCreateAccount(checked)
+                        if (!checked) {
+                          setAccountPassword('')
+                        }
+                      }}
+                    />
+                    <span className="checkbox-copy">
+                      <span>Crear cuenta de acceso automáticamente para Accesa Móvil</span>
+                      <span className="form-hint">
+                        Genera su acceso a la app móvil usando su correo electrónico (sin permisos
+                        administrativos).
+                      </span>
+                    </span>
+                  </label>
+                </div>
+
+                {createAccount ? (
+                  <div className="form-field form-field-full">
+                    <label className="form-label" htmlFor="employee-form-account-password">
+                      Contraseña inicial (opcional)
+                    </label>
+                    <input
+                      id="employee-form-account-password"
+                      name="accountPassword"
+                      className="input-control"
+                      type="password"
+                      value={accountPassword}
+                      onChange={(event) => setAccountPassword(event.target.value)}
+                      maxLength={128}
+                      autoComplete="new-password"
+                      placeholder="Dejar vacío para generar contraseña temporal"
+                      aria-describedby="employee-form-account-password-hint"
+                    />
+                    <span className="form-hint" id="employee-form-account-password-hint">
+                      Si la dejas vacía, se generará una contraseña temporal segura y se mostrará una
+                      sola vez.
+                    </span>
+                  </div>
+                ) : null}
+              </>
+            ) : null}
           </div>
         </div>
 
