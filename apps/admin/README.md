@@ -70,6 +70,9 @@ apps/admin/
 - `StatusBadge`: variantes explicitas de estado (`success`, `danger`,
   `warning`, `neutral`, `info`).
 - `TableMessage`: estados de carga, vacio y error dentro de tablas.
+- `ProvisionedCredentialsModal`: dialogo de un solo uso para mostrar y copiar
+  al portapapeles la contraseña temporal generada por el servidor al
+  aprovisionar una cuenta nueva.
 
 ## Variables de entorno
 
@@ -115,12 +118,12 @@ npm run test:watch --workspace @scaccess/admin
 | --- | --- | --- |
 | `/` | Panel de control | Vista simplificada e interactiva: KPIs esenciales con desglose en hover, actividad reciente con inspector de pulso, estado de controladores y alerta de configuracion desactualizada. |
 | `/access-events` | Bitacora de accesos | Filtros por decision, motivo, area, controlador, empleado, UID y rango de fechas; distincion entre `occurredAt` y `receivedAt`; detalle con metadatos JSON; exportacion a reporte PDF. |
-| `/employees` | Empleados | Listado paginado, filtros por estado, departamento y busqueda; alta y edicion para Administrador u Operador. |
+| `/employees` | Empleados | Listado paginado, filtros por estado, departamento y busqueda; alta y edicion para Administrador u Operador, con opcion activada por defecto para aprovisionar automaticamente la cuenta de acceso en Supabase Auth (contraseña manual opcional o temporal de un solo uso). |
 | `/credentials` | Tarjetas RFID | Filtros por estado, titular y UID; registro con validacion hexadecimal; actualizacion de etiqueta, estado y motivo de desactivacion. |
 | `/permissions` | Permisos de acceso | Cruce de permisos con empleados y areas; filtros; otorgamiento con vigencia opcional y revocacion confirmada. |
 | `/areas` | Areas fisicas | Seccionado en 3 pestañas (`Catalogo de areas`, `Croquis en vivo`, `Simulador de accesos`); alta y edicion (codigo, nombre, descripcion, zona horaria y estado) solo para Administrador. |
 | `/devices` | Controladores ESP32-S3 | Inventario; areas asignadas; estado de sincronizacion (version reportada vs actual, marcas de tiempo y pendientes); alta/edicion con seleccion multiple de areas; emision de credencial con token mostrado una sola vez. |
-| `/users` | Cuentas y roles | Exclusivo para Administrador; cuentas de Supabase Auth, vinculo opcional con empleado, estado y roles. |
+| `/users` | Cuentas y roles | Exclusivo para Administrador; creacion automatica de cuentas en Supabase Auth (autocompletado de correo al vincular empleado, contraseña manual opcional o temporal de un solo uso, y opcion avanzada para vincular un UUID existente), estado y roles (incluyendo cuentas solo de empleado sin roles administrativos). |
 
 La bitacora de accesos es inmutable: la interfaz no ofrece eliminar eventos ni
 permisos; revocar un permiso conserva el registro historico.
@@ -162,8 +165,13 @@ restricciones visuales no sustituyen esa validacion.
 - Las acciones destructivas se confirman en la interfaz y los errores del
   servidor se muestran sin ocultar el fallo.
 - El token de un dispositivo (`<tokenId>.<secret>`) solo se muestra en el modal
-  posterior a la emision. No se guarda en el estado global ni en el
+  posterior a la emision. No se guarda en estado global ni en el
   almacenamiento del navegador; se copia al portapapeles a solicitud del usuario.
+- La contraseña temporal devuelta al aprovisionar una cuenta desde `/employees`
+  o `/users` solo se muestra una vez en `ProvisionedCredentialsModal`. No se
+  guarda en estado global ni en el almacenamiento del navegador; se copia al
+  portapapeles a solicitud del usuario y el empleado puede cambiarla desde
+  Accesa Móvil.
 
 ## Manejo de red
 
