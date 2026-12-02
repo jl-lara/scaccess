@@ -19,9 +19,9 @@ import type {
 import { Modal } from '../components/ui/Modal'
 import { NoticeBanner } from '../components/ui/NoticeBanner'
 import { Pagination } from '../components/ui/Pagination'
+import { QuickFilterChips } from '../components/ui/QuickFilterChips'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { COLD_START_HINT, TableMessage } from '../components/ui/TableMessage'
-import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import {
   DEVICE_STATUS_LABELS,
@@ -30,6 +30,7 @@ import {
   formatRelativeMinutes,
   getDeviceConnectivity,
 } from '../lib/formatters'
+import { usePermissions } from '../lib/permissions'
 import { getErrorMessage, hasLetters, isValidAreaCode } from '../lib/validation'
 
 const PAGE_SIZE = 20
@@ -55,12 +56,15 @@ function deviceBadgeVariant(status: DeviceStatus): 'success' | 'warning' | 'neut
   return 'neutral'
 }
 
+type DeviceQuickFilter = 'all' | 'online' | 'offline' | 'maintenance'
+
 export function DevicesPage() {
-  const { isAdmin } = useAuth()
+  const { isAdmin, canViewHardwareDiagnostics } = usePermissions()
   const [devices, setDevices] = useState<AccessDeviceDto[]>([])
   const [areas, setAreas] = useState<AreaDto[]>([])
   const [pagination, setPagination] = useState<PaginationMeta>(EMPTY_PAGINATION)
   const [page, setPage] = useState(1)
+  const [quickFilter, setQuickFilter] = useState<DeviceQuickFilter>('all')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -93,6 +97,22 @@ export function DevicesPage() {
   }, [loadDevices])
 
   const areaById = useMemo(() => new Map(areas.map((area) => [area.id, area])), [areas])
+
+  const filteredDevices = useMemo(() => {
+    if (quickFilter === 'all') {
+      return devices
+    }
+    return devices.filter((device) => {
+      if (quickFilter === 'maintenance') {
+        return device.status === 'maintenance'
+      }
+      const connectivity = getDeviceConnectivity(device)
+      if (quickFilter === 'online') {
+        return connectivity.state === 'online'
+      }
+      return connectivity.state !== 'online'
+    })
+  }, [devices, quickFilter])
 
   function areaNames(device: AccessDeviceDto): string {
     if (device.areaIds.length === 0) {
@@ -218,12 +238,43 @@ export function DevicesPage() {
         aria-label="Inventario de controladores"
         aria-busy={loading}
       >
+        <QuickFilterChips
+          label="Conectividad:"
+          ariaLabel="Filtros rápidos de controladores"
+          items={[
+            {
+              id: 'all',
+              label: 'Todos',
+              active: quickFilter === 'all',
+              onSelect: () => setQuickFilter('all'),
+            },
+            {
+              id: 'online',
+              label: 'En línea',
+              active: quickFilter === 'online',
+              onSelect: () => setQuickFilter('online'),
+            },
+            {
+              id: 'offline',
+              label: 'Sin conexión',
+              active: quickFilter === 'offline',
+              onSelect: () => setQuickFilter('offline'),
+            },
+            {
+              id: 'maintenance',
+              label: 'Mantenimiento',
+              active: quickFilter === 'maintenance',
+              onSelect: () => setQuickFilter('maintenance'),
+            },
+          ]}
+        />
+
         <div className="table-toolbar">
           <span className="table-meta" role="status" aria-live="polite">
             {loading
               ? 'Consultando controladores…'
               : formatCount(
-                  pagination.total,
+                  quickFilter === 'all' ? pagination.total : filteredDevices.length,
                   'controlador registrado',
                   'controladores registrados',
                 )}
@@ -276,8 +327,22 @@ export function DevicesPage() {
                     </button>
                   ) : null}
                 </TableMessage>
+              ) : filteredDevices.length === 0 ? (
+                <TableMessage
+                  colSpan={6}
+                  title="Sin controladores con ese estado"
+                  description="Cambia el filtro de conectividad para ver todo el inventario."
+                >
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setQuickFilter('all')}
+                  >
+                    Mostrar todos
+                  </button>
+                </TableMessage>
               ) : (
-                devices.map((device) => {
+                filteredDevices.map((device) => {
                   const connectivity = getDeviceConnectivity(device)
                   return (
                     <tr key={device.id}>
@@ -287,16 +352,18 @@ export function DevicesPage() {
                           <span className="mono-code" translate="no">
                             {device.deviceCode}
                           </span>
-                          <span className="cell-secondary">
-                            {device.hardwareModel ?? 'Modelo sin definir'} / firmware{' '}
-                            <span className="mono-text" translate="no">
-                              {device.firmwareVersion ?? 'sin reportar'}
-                            </span>{' '}
-                            /{' '}
-                            <span className="mono-text" translate="no">
-                              config v{device.configVersion}
+                          {canViewHardwareDiagnostics ? (
+                            <span className="cell-secondary">
+                              {device.hardwareModel ?? 'Modelo sin definir'} / firmware{' '}
+                              <span className="mono-text" translate="no">
+                                {device.firmwareVersion ?? 'sin reportar'}
+                              </span>{' '}
+                              /{' '}
+                              <span className="mono-text" translate="no">
+                                config v{device.configVersion}
+                              </span>
                             </span>
-                          </span>
+                          ) : null}
                         </div>
                       </td>
                       <td data-label="Ubicación" className="cell-secondary">
@@ -684,6 +751,7 @@ interface SyncStateModalProps {
 }
 
 function SyncStateModal({ device, onClose }: SyncStateModalProps) {
+  const { canViewHardwareDiagnostics } = usePermissions()
   const [state, setState] = useState<DeviceSyncStateDto | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -836,6 +904,22 @@ function SyncStateModal({ device, onClose }: SyncStateModalProps) {
                 <time dateTime={state.updatedAt}>{formatDateTime(state.updatedAt)}</time>
               </div>
             </div>
+            {canViewHardwareDiagnostics ? (
+              <>
+                <div className="detail-item">
+                  <div className="detail-label">Modelo / Firmware</div>
+                  <div className="detail-value mono-text" translate="no">
+                    {device.hardwareModel ?? 'ESP32-S3'} · {device.firmwareVersion ?? 'sin reportar'}
+                  </div>
+                </div>
+                <div className="detail-item">
+                  <div className="detail-label">Identificador interno</div>
+                  <div className="detail-value mono-text" translate="no">
+                    {device.id}
+                  </div>
+                </div>
+              </>
+            ) : null}
           </div>
         </div>
       ) : null}

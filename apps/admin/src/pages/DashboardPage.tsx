@@ -7,10 +7,12 @@ import {
   CheckCircle2,
   Cpu,
   CreditCard,
+  KeyRound,
   LogIn,
   LogOut,
   RefreshCw,
   ShieldAlert,
+  UserCog,
   Users,
   XCircle,
   type LucideIcon,
@@ -29,7 +31,7 @@ import type {
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { COLD_START_HINT } from '../components/ui/TableMessage'
 import { api } from '../lib/api'
-import { usePermissions } from '../lib/permissions'
+import { usePermissions, type WebPermissions } from '../lib/permissions'
 import {
   DEVICE_STATUS_LABELS,
   REASON_LABELS,
@@ -53,6 +55,7 @@ const PULSE_TIME_FORMATTER = new Intl.DateTimeFormat('es-MX', {
 
 const UNKNOWN_AREA_LABEL = 'Área sin catálogo'
 const UNKNOWN_PERSON_LABEL = 'Tarjeta no asociada'
+const MINIMAL_UNKNOWN_LABEL = 'Tarjeta no registrada'
 
 const CHART_DECISION_LABELS: Record<AccessDecision, string> = {
   granted: 'Permitido',
@@ -119,6 +122,13 @@ interface TimelineChartEvent {
   heightPercent: number
 }
 
+interface QuickActionItem {
+  to: string
+  title: string
+  description: string
+  icon: LucideIcon
+}
+
 function toTimestamp(iso: string): number {
   const parsed = new Date(iso).getTime()
   return Number.isNaN(parsed) ? 0 : parsed
@@ -167,14 +177,24 @@ function resolveEventAreaName(
 function resolveEventPersonLabel(
   event: AccessEventDto,
   employeesById: Record<string, EmployeeDto>,
+  canViewCardUids: boolean,
 ): string {
   const extension = event as AccessEventDto & AccessEventChartExtension
   const employee = event.employeeId ? employeesById[event.employeeId] : undefined
   const fullName =
     extension.employee?.fullName ??
     (employee ? `${employee.firstName} ${employee.lastName}`.trim() : null)
-  const cardUid = extension.credentialUid ?? event.cardUid
 
+  if (!canViewCardUids) {
+    return (
+      fullName ||
+      (event.employeeId || event.credentialId || event.decision === 'granted'
+        ? 'Credencial registrada'
+        : MINIMAL_UNKNOWN_LABEL)
+    )
+  }
+
+  const cardUid = extension.credentialUid ?? event.cardUid
   if (fullName) {
     return cardUid ? `${fullName} · ${cardUid}` : fullName
   }
@@ -186,6 +206,116 @@ function resolveEventReasonCode(event: AccessEventDto): string {
   return extension.decisionReason ?? event.reasonCode
 }
 
+function buildQuickActions(permissions: WebPermissions): QuickActionItem[] {
+  if (!permissions.canViewCatalogs) {
+    return [
+      {
+        to: '/areas',
+        title: 'Abrir croquis en vivo',
+        description: 'Ocupación y flujo actual por área',
+        icon: Building2,
+      },
+      {
+        to: '/access-events',
+        title: 'Ver lecturas en tiempo real',
+        description: 'Últimos accesos y rechazos',
+        icon: Activity,
+      },
+      {
+        to: '/access-events?decision=denied',
+        title: 'Revisar rechazos',
+        description: 'Intentos denegados recientes',
+        icon: ShieldAlert,
+      },
+    ]
+  }
+
+  if (permissions.isAdmin) {
+    return [
+      {
+        to: '/employees',
+        title: 'Gestionar empleados',
+        description: 'Altas, estados y cuentas móviles',
+        icon: Users,
+      },
+      {
+        to: '/credentials',
+        title: 'Tarjetas RFID',
+        description: 'Registrar o bloquear credenciales',
+        icon: CreditCard,
+      },
+      {
+        to: '/permissions',
+        title: 'Permisos de acceso',
+        description: 'Reglas por empleado y área',
+        icon: KeyRound,
+      },
+      {
+        to: '/devices',
+        title: 'Controladores ESP32',
+        description: 'Tokens, firmware y sincronización',
+        icon: Cpu,
+      },
+      {
+        to: '/users',
+        title: 'Cuentas y roles',
+        description: 'Accesos administrativos y permisos',
+        icon: UserCog,
+      },
+    ]
+  }
+
+  if (permissions.canWriteCatalog) {
+    return [
+      {
+        to: '/employees',
+        title: 'Directorio de empleados',
+        description: 'Registrar o actualizar personal',
+        icon: Users,
+      },
+      {
+        to: '/credentials',
+        title: 'Tarjetas RFID',
+        description: 'Vincular o bloquear credenciales',
+        icon: CreditCard,
+      },
+      {
+        to: '/permissions',
+        title: 'Permisos de acceso',
+        description: 'Otorgar o revocar accesos',
+        icon: KeyRound,
+      },
+      {
+        to: '/areas',
+        title: 'Croquis y simulador',
+        description: 'Probar reglas de acceso en vivo',
+        icon: Building2,
+      },
+    ]
+  }
+
+  return [
+    {
+      to: '/access-events',
+      title: 'Bitácora y PDF',
+      description: 'Auditoría completa y exportación',
+      icon: Activity,
+    },
+    {
+      to: '/permissions',
+      title: 'Matriz de permisos',
+      description: 'Consulta de vigencias activas',
+      icon: KeyRound,
+    },
+    {
+      to: '/areas',
+      title: 'Croquis en vivo',
+      description: 'Estado y ocupación de áreas',
+      icon: Building2,
+    },
+  ]
+}
+
 const MAX_VISIBLE_DEVICES = 5
 
 interface KpiCardItem {
@@ -193,7 +323,7 @@ interface KpiCardItem {
   Icon: LucideIcon
   value: number | string
   meta: string
-  hoverDetails: string[]
+  breakdown: string[]
   to: string
   linkText: string
   linkAriaLabel: string
@@ -246,16 +376,15 @@ function buildKpiCards({
       : 0
   const inactiveAreas = summary ? Math.max(0, summary.areas.total - summary.areas.active) : '—'
   const syncedDevices = summary ? Math.max(0, summary.devices.active - outOfSync) : '—'
-  const inactiveDevices = summary
-    ? Math.max(0, summary.devices.total - summary.devices.active)
-    : '—'
+  const inactiveDevices =
+    summary ? Math.max(0, summary.devices.total - summary.devices.active) : '—'
 
   const areasCard: KpiCardItem = {
     label: 'Áreas protegidas',
     Icon: Building2,
     value: summary ? summary.areas.active : '—',
     meta: `Total configuradas: ${summary ? summary.areas.total : '—'}`,
-    hoverDetails: [
+    breakdown: [
       `Áreas inactivas: ${inactiveAreas}`,
       `Con actividad reciente: ${formatCount(activeAreasCount, 'área', 'áreas')}`,
     ],
@@ -269,11 +398,11 @@ function buildKpiCards({
     Icon: CheckCircle2,
     value: summary ? summary.recentEvents24h.granted : '—',
     meta: hasRecentActivity ? `${grantedPct}% de intentos recientes` : 'Sin actividad reciente',
-    hoverDetails: [
+    breakdown: [
       `Total evaluados (24h): ${total24h}`,
       `En muestra reciente: ${formatCount(recentGrantedCount, 'permitido', 'permitidos')}`,
     ],
-    to: '/access-events',
+    to: '/access-events?decision=granted',
     linkText: 'Auditar',
     linkAriaLabel: 'Auditar accesos concedidos',
     variant: 'variant-granted',
@@ -284,11 +413,11 @@ function buildKpiCards({
     Icon: ShieldAlert,
     value: summary ? summary.recentEvents24h.denied : '—',
     meta: hasRecentActivity ? `${deniedPct}% de rechazos (24h)` : 'Sin rechazos recientes',
-    hoverDetails: [
+    breakdown: [
       `Total evaluados (24h): ${total24h}`,
       `Motivo principal: ${topDeniedReasonLabel}`,
     ],
-    to: '/access-events',
+    to: '/access-events?decision=denied',
     linkText: 'Ver rechazos',
     linkAriaLabel: 'Ver accesos denegados',
     variant: 'variant-denied',
@@ -304,7 +433,7 @@ function buildKpiCards({
       Icon: Users,
       value: summary ? summary.employees.active : '—',
       meta: `Total registrados: ${summary ? summary.employees.total : '—'}`,
-      hoverDetails: [
+      breakdown: [
         `Inactivos / baja: ${inactiveEmployees}`,
         `Personal activo: ${activeEmployeesPct}% del padrón`,
       ],
@@ -317,7 +446,7 @@ function buildKpiCards({
       Icon: CreditCard,
       value: summary ? summary.credentials.active : '—',
       meta: `Bloqueadas / extraviadas: ${summary ? summary.credentials.blockedOrLost : '—'}`,
-      hoverDetails: [
+      breakdown: [
         `Total emitidas: ${summary ? summary.credentials.total : '—'}`,
         `Cobertura por empleado activo: ${credentialCoveragePct}%`,
       ],
@@ -331,7 +460,7 @@ function buildKpiCards({
       Icon: Cpu,
       value: summary ? `${summary.devices.active}/${summary.devices.total}` : '—',
       meta: `Desactualizados: ${summary ? outOfSync : '—'}`,
-      hoverDetails: [
+      breakdown: [
         `Sincronizados al día: ${syncedDevices}`,
         `Inactivos / mantenimiento: ${inactiveDevices}`,
       ],
@@ -345,15 +474,16 @@ function buildKpiCards({
   ]
 }
 
-function isFocusWithinTarget(
-  currentTarget: EventTarget & HTMLElement,
-  relatedTarget: EventTarget | null,
-): boolean {
-  return relatedTarget instanceof Node && currentTarget.contains(relatedTarget)
-}
-
 export function DashboardPage() {
-  const { canViewCatalogs, canWriteCatalog, profileLabel } = usePermissions()
+  const permissions = usePermissions()
+  const {
+    canViewCatalogs,
+    canWriteCatalog,
+    canViewCardUids,
+    canViewHardwareDiagnostics,
+    profileLabel,
+  } = permissions
+
   const [summary, setSummary] = useState<DashboardSummaryDto | null>(null)
   const [recentEvents, setRecentEvents] = useState<AccessEventDto[]>([])
   const [devices, setDevices] = useState<AccessDeviceDto[]>([])
@@ -362,11 +492,7 @@ export function DashboardPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null)
-  const [hoveredKpi, setHoveredKpi] = useState<string | null>(null)
-  const [hoveredArea, setHoveredArea] = useState<string | null>(null)
   const [hoveredPulseId, setHoveredPulseId] = useState<string | null>(null)
-  const [hoveredReason, setHoveredReason] = useState<string | null>(null)
-  const [hoveredDeviceId, setHoveredDeviceId] = useState<string | null>(null)
 
   const loadDashboard = useCallback(async () => {
     setLoading(true)
@@ -483,11 +609,11 @@ export function DashboardPage() {
         decisionLabel: CHART_DECISION_LABELS[event.decision],
         direction,
         directionLabel: direction === 'entry' ? 'Entrada' : 'Salida',
-        personLabel: resolveEventPersonLabel(event, employeesById),
+        personLabel: resolveEventPersonLabel(event, employeesById, canViewCardUids),
         heightPercent: Math.round(32 + recencyRatio * 68),
       }
     })
-  }, [recentEvents, areasById, employeesById])
+  }, [recentEvents, areasById, employeesById, canViewCardUids])
 
   const total24h = summary
     ? summary.recentEvents24h.granted + summary.recentEvents24h.denied
@@ -513,8 +639,10 @@ export function DashboardPage() {
       )[0]
     return topDenied ? topDenied.label : 'Sin rechazos en muestra'
   }, [reasonActivity])
+
   const inspectedPulseEvent =
     timelineEvents.find((item) => item.id === hoveredPulseId) ?? timelineEvents[0] ?? null
+
   const kpiCards = buildKpiCards({
     summary,
     hasRecentActivity,
@@ -528,6 +656,8 @@ export function DashboardPage() {
     canViewCatalogs,
     canWriteCatalog,
   })
+
+  const quickActions = useMemo(() => buildQuickActions(permissions), [permissions])
 
   const dashboardDescription = !canViewCatalogs
     ? 'Monitoreo en vivo de accesos recientes y estado por área.'
@@ -543,17 +673,19 @@ export function DashboardPage() {
           <p className="page-description">{dashboardDescription}</p>
         </div>
         <div className="dashboard-header-actions">
-          <StatusBadge variant="info">Perfil: {profileLabel}</StatusBadge>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => void loadDashboard()}
-            disabled={loading}
-            aria-busy={loading}
-          >
-            <RefreshCw size={15} aria-hidden="true" />
-            <span>{loading ? 'Actualizando…' : 'Actualizar telemetría'}</span>
-          </button>
+          <div className="dashboard-header-buttons">
+            <StatusBadge variant="info">Perfil: {profileLabel}</StatusBadge>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => void loadDashboard()}
+              disabled={loading}
+              aria-busy={loading}
+            >
+              <RefreshCw size={15} aria-hidden="true" />
+              <span>{loading ? 'Actualizando…' : 'Actualizar telemetría'}</span>
+            </button>
+          </div>
           {lastUpdatedAt ? (
             <span className="table-meta" role="status" aria-live="polite">
               Telemetría actualizada a las{' '}
@@ -584,7 +716,9 @@ export function DashboardPage() {
             <AlertTriangle size={18} aria-hidden="true" />
             <span>
               Atención operativa:{' '}
-              <strong>{formatCount(summary.devices.outOfSync, 'controlador activo', 'controladores activos')}</strong>{' '}
+              <strong>
+                {formatCount(summary.devices.outOfSync, 'controlador activo', 'controladores activos')}
+              </strong>{' '}
               {summary.devices.outOfSync === 1 ? 'tiene' : 'tienen'} cambios de configuración
               pendientes de sincronizar.
             </span>
@@ -595,30 +729,32 @@ export function DashboardPage() {
         </div>
       ) : null}
 
+      <section className="quick-actions-grid" aria-label="Acciones rápidas">
+        {quickActions.map((action) => {
+          const Icon = action.icon
+          return (
+            <Link key={action.to} to={action.to} className="quick-action-card">
+              <span className="quick-action-copy">
+                <span className="quick-action-icon" aria-hidden="true">
+                  <Icon size={16} />
+                </span>
+                <span>
+                  <span className="quick-action-title">{action.title}</span>
+                  <span className="quick-action-desc">{action.description}</span>
+                </span>
+              </span>
+              <ArrowRight size={15} aria-hidden="true" />
+            </Link>
+          )
+        })}
+      </section>
+
       <section className="kpi-grid" aria-label="Indicadores clave del sistema" aria-busy={loading}>
         {kpiCards.map((card) => {
-          const isHovered = hoveredKpi === card.label
-          const cardClassName = [
-            'kpi-card',
-            card.variant,
-            isHovered ? 'is-hovered' : null,
-          ]
-            .filter(Boolean)
-            .join(' ')
+          const cardClassName = ['kpi-card', card.variant].filter(Boolean).join(' ')
 
           return (
-            <div
-              key={card.label}
-              className={cardClassName}
-              onMouseEnter={() => setHoveredKpi(card.label)}
-              onMouseLeave={() => setHoveredKpi((cur) => (cur === card.label ? null : cur))}
-              onFocus={() => setHoveredKpi(card.label)}
-              onBlur={(e) => {
-                if (!isFocusWithinTarget(e.currentTarget, e.relatedTarget)) {
-                  setHoveredKpi((cur) => (cur === card.label ? null : cur))
-                }
-              }}
-            >
+            <div key={card.label} className={cardClassName}>
               <div className="kpi-header">
                 <span>{card.label}</span>
                 <card.Icon size={17} aria-hidden="true" />
@@ -630,24 +766,12 @@ export function DashboardPage() {
                   {card.linkText}
                 </Link>
               </div>
-              <div className="kpi-detail-slot">
-                {isHovered ? (
-                  <div
-                    className="kpi-hover-details"
-                    role="region"
-                    aria-label={`Detalle de ${card.label}`}
-                  >
-                    {card.hoverDetails.map((detail) => (
-                      <p key={detail} className="kpi-hover-detail-item">
-                        {detail}
-                      </p>
-                    ))}
-                  </div>
-                ) : (
-                  <span className="kpi-detail-hint" aria-hidden="true">
-                    Desglose operativo
-                  </span>
-                )}
+              <div className="kpi-breakdown">
+                {card.breakdown.map((detail) => (
+                  <p key={detail} className="kpi-breakdown-item">
+                    {detail}
+                  </p>
+                ))}
               </div>
             </div>
           )
@@ -748,19 +872,11 @@ export function DashboardPage() {
                     const grantedWidth =
                       bucket.total > 0 ? (bucket.granted / bucket.total) * 100 : 0
                     const deniedWidth = bucket.total > 0 ? (bucket.denied / bucket.total) * 100 : 0
-                    const isAreaHovered = hoveredArea === bucket.areaName
                     const areaGrantedPct =
                       bucket.total > 0 ? Math.round((bucket.granted / bucket.total) * 100) : 0
 
                     return (
-                      <div
-                        key={bucket.areaName}
-                        className={isAreaHovered ? 'area-row is-hovered' : 'area-row'}
-                        onMouseEnter={() => setHoveredArea(bucket.areaName)}
-                        onMouseLeave={() =>
-                          setHoveredArea((cur) => (cur === bucket.areaName ? null : cur))
-                        }
-                      >
+                      <div key={bucket.areaName} className="area-row">
                         <div className="area-row-header">
                           <span className="area-name" title={bucket.areaName}>
                             {bucket.areaName}
@@ -801,17 +917,10 @@ export function DashboardPage() {
                             />
                           ) : null}
                         </div>
-                        <div className="area-detail-slot">
-                          {isAreaHovered ? (
-                            <div className="area-row-detail">
-                              {areaGrantedPct}% aprobación · {formatCount(bucket.total, 'lectura reciente', 'lecturas recientes')}
-                            </div>
-                          ) : (
-                            <span className="area-row-hint" aria-hidden="true">
-                              {bucket.granted} permitidos · {bucket.denied} denegados
-                            </span>
-                          )}
-                        </div>
+                        <p className="area-row-detail">
+                          {areaGrantedPct}% aprobación ·{' '}
+                          {formatCount(bucket.total, 'lectura reciente', 'lecturas recientes')}
+                        </p>
                       </div>
                     )
                   })}
@@ -823,7 +932,7 @@ export function DashboardPage() {
                   <div>
                     <h3 className="chart-subpanel-title">Pulso de eventos recientes</h3>
                     <p className="chart-subpanel-meta">
-                      Altura según recencia y color según la decisión.
+                      Selecciona o enfoca una lectura para inspeccionar su detalle.
                     </p>
                   </div>
 
@@ -859,6 +968,7 @@ export function DashboardPage() {
                             aria-label={`${event.directionLabel} · ${event.areaName} · ${event.decisionLabel} · ${event.personLabel}`}
                             onMouseEnter={() => setHoveredPulseId(event.id)}
                             onFocus={() => setHoveredPulseId(event.id)}
+                            onClick={() => setHoveredPulseId(event.id)}
                           >
                             <span
                               className="pulse-direction"
@@ -929,27 +1039,19 @@ export function DashboardPage() {
                   <div className="reason-list">
                     {reasonActivity.map((bucket) => {
                       const width = maxReasonTotal > 0 ? (bucket.total / maxReasonTotal) * 100 : 0
-                      const isReasonHovered = hoveredReason === bucket.reasonCode
                       const reasonPct =
                         recentEvents.length > 0
                           ? Math.round((bucket.total / recentEvents.length) * 100)
                           : 0
 
                       return (
-                        <div
-                          key={bucket.reasonCode}
-                          className={isReasonHovered ? 'reason-row is-hovered' : 'reason-row'}
-                          onMouseEnter={() => setHoveredReason(bucket.reasonCode)}
-                          onMouseLeave={() =>
-                            setHoveredReason((cur) => (cur === bucket.reasonCode ? null : cur))
-                          }
-                        >
+                        <div key={bucket.reasonCode} className="reason-row">
                           <div className="reason-row-header">
                             <span className="reason-label" title={bucket.label}>
                               {bucket.label}
                             </span>
                             <span className="reason-count">
-                              {isReasonHovered ? `${bucket.total} (${reasonPct}%)` : bucket.total}
+                              {bucket.total} ({reasonPct}%)
                             </span>
                           </div>
                           <div className="reason-track">
@@ -985,122 +1087,109 @@ export function DashboardPage() {
 
         {canViewCatalogs ? (
           <section className="surface-card" aria-label="Estado de sincronización de dispositivos">
-          <div className="surface-card-header">
-            <h2 className="surface-card-title">
-              <Cpu size={18} aria-hidden="true" />
-              <span>Estado de sincronización de dispositivos</span>
-            </h2>
-            <Link to="/devices" className="btn btn-secondary btn-sm">
-              Administrar
-            </Link>
-          </div>
+            <div className="surface-card-header">
+              <h2 className="surface-card-title">
+                <Cpu size={18} aria-hidden="true" />
+                <span>Estado de sincronización de dispositivos</span>
+              </h2>
+              <Link to="/devices" className="btn btn-secondary btn-sm">
+                Administrar
+              </Link>
+            </div>
 
-          <div className="device-sync-badges" role="status" aria-live="polite">
-            {summary ? (
-              <>
-                <StatusBadge variant={outOfSync > 0 ? 'warning' : 'success'}>
-                  {outOfSync > 0
-                    ? `${outOfSync} por sincronizar`
-                    : 'Configuración sincronizada'}
-                </StatusBadge>
-                <StatusBadge variant="neutral">
-                  {summary.devices.active} de {summary.devices.total} activos
-                </StatusBadge>
-              </>
+            <div className="device-sync-badges" role="status" aria-live="polite">
+              {summary ? (
+                <>
+                  <StatusBadge variant={outOfSync > 0 ? 'warning' : 'success'}>
+                    {outOfSync > 0
+                      ? `${outOfSync} por sincronizar`
+                      : 'Configuración sincronizada'}
+                  </StatusBadge>
+                  <StatusBadge variant="neutral">
+                    {summary.devices.active} de {summary.devices.total} activos
+                  </StatusBadge>
+                </>
+              ) : (
+                <span className="table-meta">
+                  Consultando estado de sincronización… {COLD_START_HINT}
+                </span>
+              )}
+            </div>
+
+            {devices.length === 0 ? (
+              <p className="device-compact-empty">
+                {loading
+                  ? `Consultando controladores… ${COLD_START_HINT}`
+                  : 'No hay controladores registrados.'}
+              </p>
             ) : (
-              <span className="table-meta">
-                Consultando estado de sincronización… {COLD_START_HINT}
-              </span>
-            )}
-          </div>
+              <>
+                <div className="device-compact-list" role="list">
+                  {visibleDevices.map((dev) => {
+                    const connectivity = getDeviceConnectivity(dev)
 
-          {devices.length === 0 ? (
-            <p className="device-compact-empty">
-              {loading
-                ? `Consultando controladores… ${COLD_START_HINT}`
-                : 'No hay controladores registrados.'}
-            </p>
-          ) : (
-            <>
-              <div className="device-compact-list" role="list">
-                {visibleDevices.map((dev) => {
-                  const isDeviceHovered = hoveredDeviceId === dev.id
-                  const connectivity = getDeviceConnectivity(dev)
-
-                  return (
-                    <div
-                      key={dev.id}
-                      className={
-                        isDeviceHovered ? 'device-compact-row is-hovered' : 'device-compact-row'
-                      }
-                      role="listitem"
-                      tabIndex={0}
-                      onMouseEnter={() => setHoveredDeviceId(dev.id)}
-                      onMouseLeave={() =>
-                        setHoveredDeviceId((cur) => (cur === dev.id ? null : cur))
-                      }
-                      onFocus={() => setHoveredDeviceId(dev.id)}
-                      onBlur={(e) => {
-                        if (!isFocusWithinTarget(e.currentTarget, e.relatedTarget)) {
-                          setHoveredDeviceId((cur) => (cur === dev.id ? null : cur))
-                        }
-                      }}
-                    >
-                      <div className="device-compact-header">
-                        <div>
-                          <span className="device-compact-name">{dev.name}</span>
-                          <span className="mono-code" translate="no">
-                            {dev.deviceCode}
+                    return (
+                      <div key={dev.id} className="device-compact-row" role="listitem">
+                        <div className="device-compact-header">
+                          <div>
+                            <span className="device-compact-name">{dev.name}</span>
+                            {canViewHardwareDiagnostics ? (
+                              <span className="mono-code" translate="no">
+                                {dev.deviceCode}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="badge-list">
+                            <StatusBadge variant={connectivity.variant}>
+                              {connectivity.label}
+                            </StatusBadge>
+                            <StatusBadge variant={deviceBadgeVariant(dev.status)}>
+                              {DEVICE_STATUS_LABELS[dev.status]}
+                            </StatusBadge>
+                          </div>
+                        </div>
+                        <div className="device-compact-meta">
+                          <span>Ubicación: {dev.location ?? 'Sin especificar'}</span>
+                          <span>
+                            {canViewHardwareDiagnostics ? (
+                              <>
+                                <span className="mono-text" translate="no">
+                                  config v{dev.configVersion}
+                                </span>
+                                {' · '}
+                              </>
+                            ) : (
+                              <>
+                                <span>{formatCount(dev.areaIds.length, 'área', 'áreas')}</span>
+                                {' · '}
+                              </>
+                            )}
+                            <time
+                              dateTime={dev.lastSeenAt ?? undefined}
+                              title={formatDateTimeWithSeconds(dev.lastSeenAt)}
+                            >
+                              {formatRelativeMinutes(dev.lastSeenAt)}
+                            </time>
                           </span>
                         </div>
-                        <div className="badge-list">
-                          <StatusBadge variant={connectivity.variant}>
-                            {connectivity.label}
-                          </StatusBadge>
-                          <StatusBadge variant={deviceBadgeVariant(dev.status)}>
-                            {DEVICE_STATUS_LABELS[dev.status]}
-                          </StatusBadge>
-                        </div>
-                      </div>
-                      <div className="device-compact-meta">
-                        <span>Ubicación: {dev.location ?? 'Sin especificar'}</span>
-                        <span>
-                          <span className="mono-text" translate="no">
-                            config v{dev.configVersion}
-                          </span>
-                          {' · '}
-                          <time
-                            dateTime={dev.lastSeenAt ?? undefined}
-                            title={formatDateTimeWithSeconds(dev.lastSeenAt)}
-                          >
-                            {formatRelativeMinutes(dev.lastSeenAt)}
-                          </time>
-                        </span>
-                      </div>
-                      <div className="device-extra-slot">
-                        {isDeviceHovered ? (
-                          <div className="device-hover-extra">
+                        {canViewHardwareDiagnostics ? (
+                          <div className="device-extra-line mono-text">
                             <span>Hardware: {dev.hardwareModel ?? 'ESP32-S3'}</span>
                             <span>Firmware: {dev.firmwareVersion ?? 'Sin reportar'}</span>
                             <span>Áreas: {dev.areaIds.length}</span>
                           </div>
-                        ) : (
-                          <span className="device-extra-hint" aria-hidden="true">
-                            Pasa el cursor para ver hardware y áreas
-                          </span>
-                        )}
+                        ) : null}
                       </div>
-                    </div>
-                  )
-                })}
-              </div>
-              {devices.length > MAX_VISIBLE_DEVICES ? (
-                <p className="device-more-note">
-                  Mostrando {MAX_VISIBLE_DEVICES} de {devices.length} controladores.
-                </p>
-              ) : null}
-            </>
-          )}
+                    )
+                  })}
+                </div>
+                {devices.length > MAX_VISIBLE_DEVICES ? (
+                  <p className="device-more-note">
+                    Mostrando {MAX_VISIBLE_DEVICES} de {devices.length} controladores.
+                  </p>
+                ) : null}
+              </>
+            )}
           </section>
         ) : null}
       </div>

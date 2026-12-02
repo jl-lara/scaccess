@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { CheckCircle2, ChevronDown, Eye, FileDown, RefreshCw, Sparkles, XCircle } from 'lucide-react'
+import {
+  ArrowRight,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Eye,
+  FileDown,
+  RefreshCw,
+  ShieldAlert,
+  Sparkles,
+  XCircle,
+} from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
 import type {
   AccessDecision,
   AccessDeviceDto,
@@ -12,10 +24,15 @@ import type {
 import { Modal } from '../components/ui/Modal'
 import { NoticeBanner } from '../components/ui/NoticeBanner'
 import { Pagination } from '../components/ui/Pagination'
+import { QuickFilterChips, type QuickFilterChipItem } from '../components/ui/QuickFilterChips'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { COLD_START_HINT, TableMessage } from '../components/ui/TableMessage'
 import { useOptionalAssistant } from '../context/AssistantContext'
 import { api } from '../lib/api'
+import {
+  interpretMetadataObject,
+  normalizeMetadataObject,
+} from '../lib/assistant/metadataInterpreter'
 import {
   DECISION_LABELS,
   REASON_LABELS,
@@ -77,6 +94,13 @@ const EMPTY_FILTERS: EventFilters = {
   cardUid: '',
   from: '',
   to: '',
+}
+
+function parseInitialDecision(value: string | null): AccessDecision | '' {
+  if (value === 'granted' || value === 'denied') {
+    return value
+  }
+  return ''
 }
 
 function getReceivedLagSeconds(occurredAt: string, receivedAt: string): number | null {
@@ -162,8 +186,76 @@ function validateEventFilters(candidate: EventFilters): { error: string | null; 
   return { error: null, normalizedUid }
 }
 
+function resolveOperatorActionHint(
+  reasonCode: AccessReason,
+  onClose: () => void,
+): { title: string; description: string; to: string; ctaLabel: string } | null {
+  switch (reasonCode) {
+    case 'card_unknown':
+      return {
+        title: 'Credencial sin registrar',
+        description:
+          'Si la tarjeta pertenece a un colaborador nuevo, regístrala en Tarjetas RFID y asígnala al titular.',
+        to: '/credentials',
+        ctaLabel: 'Ir a Tarjetas RFID',
+      }
+    case 'card_blocked':
+    case 'card_lost':
+    case 'card_retired':
+      return {
+        title: 'Credencial inhabilitada',
+        description:
+          'Revisa el estado de la tarjeta en Tarjetas RFID para reactivarla o emitir una nueva credencial.',
+        to: '/credentials',
+        ctaLabel: 'Gestionar tarjeta',
+      }
+    case 'employee_inactive':
+      return {
+        title: 'Empleado inactivo o suspendido',
+        description:
+          'Verifica el estado laboral del empleado en el directorio antes de habilitar sus accesos.',
+        to: '/employees',
+        ctaLabel: 'Revisar empleados',
+      }
+    case 'permission_missing':
+    case 'permission_expired':
+    case 'permission_outside_schedule':
+      return {
+        title: 'Regla de permiso pendiente o vencida',
+        description:
+          'Otorga o actualiza la vigencia del permiso para el área correspondiente desde Permisos de acceso.',
+        to: '/permissions',
+        ctaLabel: 'Ajustar permisos',
+      }
+    case 'area_inactive':
+    case 'area_not_allowed':
+    case 'device_error':
+      return {
+        title: 'Incidencia en área o controlador',
+        description:
+          'Consulta el estado del área o la conectividad del controlador y notifica a un administrador si persiste.',
+        to: '/devices',
+        ctaLabel: 'Ver controladores',
+      }
+    default:
+      void onClose
+      return null
+  }
+}
+
 export function AccessEventsPage() {
-  const { canViewCatalogs, canExportReports } = usePermissions()
+  const permissions = usePermissions()
+  const {
+    canViewCatalogs,
+    canExportReports,
+    canViewCardUids,
+    canViewServerSyncTimings,
+    detailLevel,
+  } = permissions
+
+  const [searchParams, setSearchParams] = useSearchParams()
+  const initialDecision = parseInitialDecision(searchParams.get('decision'))
+
   const [events, setEvents] = useState<AccessEventDto[]>([])
   const [employees, setEmployees] = useState<EmployeeDto[]>([])
   const [areas, setAreas] = useState<AreaDto[]>([])
@@ -171,8 +263,14 @@ export function AccessEventsPage() {
   const [pagination, setPagination] = useState<PaginationMeta>(EMPTY_PAGINATION)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState<number>(20)
-  const [draftFilters, setDraftFilters] = useState<EventFilters>(EMPTY_FILTERS)
-  const [appliedFilters, setAppliedFilters] = useState<EventFilters>(EMPTY_FILTERS)
+  const [draftFilters, setDraftFilters] = useState<EventFilters>(() => ({
+    ...EMPTY_FILTERS,
+    decision: initialDecision,
+  }))
+  const [appliedFilters, setAppliedFilters] = useState<EventFilters>(() => ({
+    ...EMPTY_FILTERS,
+    decision: initialDecision,
+  }))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [filterError, setFilterError] = useState<string | null>(null)
@@ -234,7 +332,7 @@ export function AccessEventsPage() {
         areaId: appliedFilters.areaId || undefined,
         deviceId: canViewCatalogs ? appliedFilters.deviceId || undefined : undefined,
         employeeId: canViewCatalogs ? appliedFilters.employeeId || undefined : undefined,
-        cardUid: appliedFilters.cardUid || undefined,
+        cardUid: canViewCardUids ? appliedFilters.cardUid || undefined : undefined,
         from: toIsoDateTime(appliedFilters.from) ?? undefined,
         to: toIsoDateTime(appliedFilters.to) ?? undefined,
       })
@@ -245,7 +343,7 @@ export function AccessEventsPage() {
     } finally {
       setLoading(false)
     }
-  }, [page, pageSize, appliedFilters, canViewCatalogs])
+  }, [page, pageSize, appliedFilters, canViewCatalogs, canViewCardUids])
 
   useEffect(() => {
     void loadEvents()
@@ -253,6 +351,7 @@ export function AccessEventsPage() {
 
   // Debounce free-text UID filter while keeping instant feedback for selects and valid dates.
   useEffect(() => {
+    if (!canViewCardUids) return
     const normalizedDraftUid = normalizeCardUid(draftFilters.cardUid)
     if (normalizedDraftUid === appliedFilters.cardUid) {
       return
@@ -269,7 +368,7 @@ export function AccessEventsPage() {
     }, 350)
 
     return () => clearTimeout(timer)
-  }, [draftFilters, appliedFilters.cardUid])
+  }, [draftFilters, appliedFilters.cardUid, canViewCardUids])
 
   const employeeById = useMemo(
     () => new Map(employees.map((employee) => [employee.id, employee])),
@@ -277,6 +376,18 @@ export function AccessEventsPage() {
   )
   const areaById = useMemo(() => new Map(areas.map((area) => [area.id, area])), [areas])
   const deviceById = useMemo(() => new Map(devices.map((device) => [device.id, device])), [devices])
+
+  function syncDecisionParam(decision: AccessDecision | '') {
+    if (searchParams.has('decision') || decision) {
+      const nextParams = new URLSearchParams(searchParams)
+      if (decision) {
+        nextParams.set('decision', decision)
+      } else {
+        nextParams.delete('decision')
+      }
+      setSearchParams(nextParams, { replace: true })
+    }
+  }
 
   function applyInstantFilter<K extends keyof EventFilters>(field: K, value: EventFilters[K]) {
     const nextFilters = { ...draftFilters, [field]: value }
@@ -291,6 +402,9 @@ export function AccessEventsPage() {
     setFilterError(null)
     setPage(1)
     setAppliedFilters({ ...nextFilters, cardUid: validation.normalizedUid })
+    if (field === 'decision') {
+      syncDecisionParam(value as AccessDecision | '')
+    }
   }
 
   function handleFilterSubmit(event: FormEvent<HTMLFormElement>) {
@@ -312,7 +426,78 @@ export function AccessEventsPage() {
     setAppliedFilters(EMPTY_FILTERS)
     setFilterError(null)
     setPage(1)
+    if (searchParams.has('decision')) {
+      const nextParams = new URLSearchParams(searchParams)
+      nextParams.delete('decision')
+      setSearchParams(nextParams, { replace: true })
+    }
   }
+
+  function applyQuickPreset(nextPartial: Partial<EventFilters>) {
+    const nextFilters: EventFilters = {
+      ...EMPTY_FILTERS,
+      ...nextPartial,
+    }
+    setDraftFilters(nextFilters)
+    setAppliedFilters(nextFilters)
+    setFilterError(null)
+    setPage(1)
+    syncDecisionParam(nextFilters.decision)
+  }
+
+  const hasActiveFilters = Boolean(
+    appliedFilters.decision ||
+      appliedFilters.reasonCode ||
+      appliedFilters.areaId ||
+      (canViewCatalogs && appliedFilters.deviceId) ||
+      (canViewCatalogs && appliedFilters.employeeId) ||
+      (canViewCardUids && appliedFilters.cardUid) ||
+      appliedFilters.from ||
+      appliedFilters.to,
+  )
+
+  const quickChips = useMemo<QuickFilterChipItem[]>(() => {
+    const isAll = !hasActiveFilters
+    return [
+      {
+        id: 'all',
+        label: 'Todos',
+        active: isAll,
+        onSelect: clearFilters,
+      },
+      {
+        id: 'denied',
+        label: 'Solo denegados',
+        icon: XCircle,
+        active: appliedFilters.decision === 'denied' && !appliedFilters.reasonCode,
+        onSelect: () => applyQuickPreset({ decision: 'denied' }),
+      },
+      {
+        id: 'granted',
+        label: 'Solo concedidos',
+        icon: CheckCircle2,
+        active: appliedFilters.decision === 'granted' && !appliedFilters.reasonCode,
+        onSelect: () => applyQuickPreset({ decision: 'granted' }),
+      },
+      {
+        id: 'last24h',
+        label: 'Últimas 24 h',
+        icon: Clock,
+        active: Boolean(appliedFilters.from && !appliedFilters.decision && !appliedFilters.reasonCode),
+        onSelect: () => {
+          const from24h = toLocalDateTimeInputValue(new Date(Date.now() - 24 * 60 * 60 * 1000))
+          applyQuickPreset({ from: from24h })
+        },
+      },
+      {
+        id: 'unknown-card',
+        label: 'Tarjetas no registradas',
+        icon: ShieldAlert,
+        active: appliedFilters.reasonCode === 'card_unknown',
+        onSelect: () => applyQuickPreset({ decision: 'denied', reasonCode: 'card_unknown' }),
+      },
+    ]
+  }, [hasActiveFilters, appliedFilters])
 
   function handleRowKeyDown(event: KeyboardEvent<HTMLTableRowElement>, target: AccessEventDto) {
     if (event.key === 'Enter' || event.key === ' ') {
@@ -406,14 +591,21 @@ export function AccessEventsPage() {
     }
   }
 
+  const pageDescription =
+    detailLevel === 'minimal'
+      ? 'Lecturas RFID recientes en tiempo real ordenadas por hora del punto de acceso.'
+      : detailLevel === 'operational'
+        ? 'Historial operativo de accesos con accesos rápidos para resolver incidencias.'
+        : 'Registro inmutable de lecturas RFID con hora del lector y recepción en servidor.'
+
+  const tableColSpan = canViewServerSyncTimings ? 7 : 6
+
   return (
     <div className="page-stack">
       <div className="page-header">
         <div>
           <h1 className="page-title">Bitácora de accesos</h1>
-          <p className="page-description">
-            Registro inmutable de lecturas RFID con hora del lector y recepción en servidor.
-          </p>
+          <p className="page-description">{pageDescription}</p>
         </div>
         <div className="header-actions-group">
           <button
@@ -513,6 +705,12 @@ export function AccessEventsPage() {
         aria-label="Historial general de accesos"
         aria-busy={loading}
       >
+        <QuickFilterChips
+          label="Filtros rápidos:"
+          ariaLabel="Filtros rápidos de bitácora"
+          items={quickChips}
+        />
+
         <form
           className="event-filters"
           onSubmit={handleFilterSubmit}
@@ -580,7 +778,7 @@ export function AccessEventsPage() {
                 <option value="">Todas las áreas</option>
                 {areas.map((area) => (
                   <option key={area.id} value={area.id}>
-                    {area.name} ({area.code})
+                    {canViewCardUids ? `${area.name} (${area.code})` : area.name}
                   </option>
                 ))}
               </select>
@@ -630,32 +828,34 @@ export function AccessEventsPage() {
               </>
             ) : null}
 
-            <div className="form-field">
-              <label className="form-label" htmlFor="event-uid-filter">
-                UID de tarjeta
-              </label>
-              <input
-                id="event-uid-filter"
-                name="cardUid"
-                className="input-control mono-text"
-                value={draftFilters.cardUid}
-                onChange={(event) =>
-                  setDraftFilters((current) => ({ ...current, cardUid: event.target.value }))
-                }
-                placeholder="04A1B2C3D4E5F6"
-                maxLength={40}
-                autoComplete="off"
-                autoCapitalize="characters"
-                spellCheck={false}
-                aria-invalid={Boolean(filterError)}
-                aria-describedby={
-                  filterError ? 'event-uid-filter-hint event-filter-error' : 'event-uid-filter-hint'
-                }
-              />
-              <span className="form-hint" id="event-uid-filter-hint">
-                Hexadecimal par de 8 a 32 caracteres. Se aplica automáticamente.
-              </span>
-            </div>
+            {canViewCardUids ? (
+              <div className="form-field">
+                <label className="form-label" htmlFor="event-uid-filter">
+                  UID de tarjeta
+                </label>
+                <input
+                  id="event-uid-filter"
+                  name="cardUid"
+                  className="input-control mono-text"
+                  value={draftFilters.cardUid}
+                  onChange={(event) =>
+                    setDraftFilters((current) => ({ ...current, cardUid: event.target.value }))
+                  }
+                  placeholder="04A1B2C3D4E5F6"
+                  maxLength={40}
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  aria-invalid={Boolean(filterError)}
+                  aria-describedby={
+                    filterError ? 'event-uid-filter-hint event-filter-error' : 'event-uid-filter-hint'
+                  }
+                />
+                <span className="form-hint" id="event-uid-filter-hint">
+                  Hexadecimal par de 8 a 32 caracteres. Se aplica automáticamente.
+                </span>
+              </div>
+            ) : null}
 
             <div className="form-field">
               <label className="form-label" htmlFor="event-from-filter">
@@ -703,6 +903,15 @@ export function AccessEventsPage() {
           </div>
         </form>
 
+        {hasActiveFilters ? (
+          <div className="active-filters-strip" role="status">
+            <span>Mostrando resultados con filtros activos.</span>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={clearFilters}>
+              Restablecer vista completa
+            </button>
+          </div>
+        ) : null}
+
         <div className="table-toolbar">
           <span className="table-meta" role="status" aria-live="polite">
             {loading
@@ -741,16 +950,18 @@ export function AccessEventsPage() {
             <thead>
               <tr>
                 <th scope="col">Resultado</th>
-                <th scope="col">Empleado / Tarjeta</th>
-                <th scope="col">Área y controlador</th>
+                <th scope="col">{canViewCardUids ? 'Empleado / Tarjeta' : 'Acreditación'}</th>
+                <th scope="col">{canViewCatalogs ? 'Área y controlador' : 'Área'}</th>
                 <th scope="col">Motivo</th>
                 <th scope="col">Ocurrió (lector)</th>
-                <th
-                  scope="col"
-                  title="Hora de recepción en el servidor. Puede ser posterior a la hora del lector si el controlador estaba sin conexión."
-                >
-                  Recibido (servidor)
-                </th>
+                {canViewServerSyncTimings ? (
+                  <th
+                    scope="col"
+                    title="Hora de recepción en el servidor. Puede ser posterior a la hora del lector si el controlador estaba sin conexión."
+                  >
+                    Recibido (servidor)
+                  </th>
+                ) : null}
                 <th scope="col" className="align-right">
                   Acciones
                 </th>
@@ -759,13 +970,13 @@ export function AccessEventsPage() {
             <tbody>
               {loading ? (
                 <TableMessage
-                  colSpan={7}
+                  colSpan={tableColSpan}
                   title="Cargando eventos de acceso…"
                   description={COLD_START_HINT}
                 />
               ) : events.length === 0 ? (
                 <TableMessage
-                  colSpan={7}
+                  colSpan={tableColSpan}
                   title="Sin eventos que coincidan"
                   description="Ajusta los filtros para ampliar el rango de búsqueda."
                 />
@@ -776,7 +987,12 @@ export function AccessEventsPage() {
                     : undefined
                   const area = areaById.get(event.areaId)
                   const device = deviceById.get(event.deviceId)
+                  const lagSeconds = getReceivedLagSeconds(event.occurredAt, event.receivedAt)
                   const receivedLag = formatReceivedLagShort(event.occurredAt, event.receivedAt)
+
+                  const detailButtonAria = canViewCatalogs
+                    ? `Ver detalle del evento de ${employee ? `${employee.firstName} ${employee.lastName}` : 'tarjeta desconocida'} del ${formatDateTimeWithSeconds(event.occurredAt)}`
+                    : `Ver detalle del evento en ${area?.name ?? 'área'} del ${formatDateTimeWithSeconds(event.occurredAt)}`
 
                   return (
                     <tr
@@ -796,65 +1012,93 @@ export function AccessEventsPage() {
                           <span>{DECISION_LABELS[event.decision]}</span>
                         </StatusBadge>
                       </td>
-                      <td data-label="Empleado / Tarjeta">
-                        <div className="cell-stack">
-                          <span className="cell-primary">
-                            {employee
-                              ? `${employee.firstName} ${employee.lastName}`
-                              : 'Tarjeta desconocida / sin empleado'}
-                          </span>
-                          <span>
-                            <span className="mono-code" translate="no">
-                              {event.cardUid}
+
+                      <td data-label={canViewCardUids ? 'Empleado / Tarjeta' : 'Acreditación'}>
+                        {canViewCardUids ? (
+                          <div className="cell-stack">
+                            <span className="cell-primary">
+                              {employee
+                                ? `${employee.firstName} ${employee.lastName}`
+                                : 'Tarjeta desconocida / sin empleado'}
                             </span>
+                            <span>
+                              <span className="mono-code" translate="no">
+                                {event.cardUid}
+                              </span>
+                            </span>
+                            {employee ? (
+                              <span className="cell-secondary mono-text" translate="no">
+                                {employee.employeeCode}
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <span className="cell-primary">
+                            {event.employeeId ? 'Credencial registrada' : 'Tarjeta no registrada'}
                           </span>
-                          {employee ? (
-                            <span className="cell-secondary mono-text" translate="no">
-                              {employee.employeeCode}
+                        )}
+                      </td>
+
+                      <td data-label={canViewCatalogs ? 'Área y controlador' : 'Área'}>
+                        {canViewCatalogs ? (
+                          <div className="cell-stack">
+                            <span>{area?.name ?? 'Área no disponible'}</span>
+                            <span className="cell-secondary">
+                              {device ? (
+                                <>
+                                  {device.name} (
+                                  <span className="mono-text" translate="no">
+                                    {device.deviceCode}
+                                  </span>
+                                  )
+                                </>
+                              ) : (
+                                'Controlador asignado al área'
+                              )}
+                            </span>
+                          </div>
+                        ) : (
+                          <span>{area?.name ?? 'Área no disponible'}</span>
+                        )}
+                      </td>
+
+                      <td data-label="Motivo" className="cell-secondary">
+                        {REASON_LABELS[event.reasonCode] ?? event.reasonCode}
+                      </td>
+
+                      <td data-label="Ocurrió (lector)">
+                        <div className="cell-stack">
+                          <time className="mono-text" dateTime={event.occurredAt}>
+                            {formatDateTimeWithSeconds(event.occurredAt)}
+                          </time>
+                          {detailLevel === 'operational' &&
+                          lagSeconds !== null &&
+                          lagSeconds >= 60 &&
+                          receivedLag ? (
+                            <span className="cell-secondary">
+                              Sincronizado diferido ({receivedLag})
                             </span>
                           ) : null}
                         </div>
                       </td>
-                      <td data-label="Área y controlador">
-                        <div className="cell-stack">
-                          <span>{area?.name ?? 'Área no disponible'}</span>
-                          <span className="cell-secondary">
-                            {device ? (
-                              <>
-                                {device.name} (
-                                <span className="mono-text" translate="no">
-                                  {device.deviceCode}
-                                </span>
-                                )
-                              </>
-                            ) : (
-                              'Controlador asignado al área'
-                            )}
-                          </span>
-                        </div>
-                      </td>
-                      <td data-label="Motivo" className="cell-secondary">
-                        {REASON_LABELS[event.reasonCode] ?? event.reasonCode}
-                      </td>
-                      <td data-label="Ocurrió (lector)">
-                        <time className="mono-text" dateTime={event.occurredAt}>
-                          {formatDateTimeWithSeconds(event.occurredAt)}
-                        </time>
-                      </td>
-                      <td data-label="Recibido (servidor)">
-                        <time className="mono-text" dateTime={event.receivedAt}>
-                          {formatDateTimeWithSeconds(event.receivedAt)}
-                        </time>
-                        {receivedLag ? (
-                          <span
-                            className="cell-secondary mono-text"
-                            style={{ display: 'block' }}
-                            title={`Recepción en el servidor: ${formatReceivedLag(event.occurredAt, event.receivedAt)} de la hora del lector.`}
-                          >
-                            {receivedLag}
-                          </span>
-                        ) : null}
-                      </td>
+
+                      {canViewServerSyncTimings ? (
+                        <td data-label="Recibido (servidor)">
+                          <time className="mono-text" dateTime={event.receivedAt}>
+                            {formatDateTimeWithSeconds(event.receivedAt)}
+                          </time>
+                          {receivedLag ? (
+                            <span
+                              className="cell-secondary mono-text"
+                              style={{ display: 'block' }}
+                              title={`Recepción en el servidor: ${formatReceivedLag(event.occurredAt, event.receivedAt)} de la hora del lector.`}
+                            >
+                              {receivedLag}
+                            </span>
+                          ) : null}
+                        </td>
+                      ) : null}
+
                       <td data-label="Acciones">
                         <div className="row-actions">
                           <button
@@ -864,7 +1108,7 @@ export function AccessEventsPage() {
                               clickEvent.stopPropagation()
                               setDetailTarget(event)
                             }}
-                            aria-label={`Ver detalle del evento de ${employee ? `${employee.firstName} ${employee.lastName}` : 'tarjeta desconocida'} del ${formatDateTimeWithSeconds(event.occurredAt)}`}
+                            aria-label={detailButtonAria}
                           >
                             <Eye size={14} aria-hidden="true" />
                             Detalle
@@ -919,6 +1163,15 @@ function EventDetailModal({
   onClose,
 }: EventDetailModalProps) {
   const assistant = useOptionalAssistant()
+  const {
+    detailLevel,
+    canViewCatalogs,
+    canViewCardUids,
+    canViewServerSyncTimings,
+    canViewFullTechnicalMetadata,
+    canUseMetadataAssistant,
+  } = usePermissions()
+
   const [detail, setDetail] = useState<AccessEventDto>(event)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -970,6 +1223,19 @@ function EventDetailModal({
     ? `${device.name} (${device.deviceCode})`
     : 'Controlador asignado al área'
 
+  const interpretedConditions = useMemo(
+    () => interpretMetadataObject(normalizeMetadataObject(detail.metadata)),
+    [detail.metadata],
+  )
+
+  const operatorHint =
+    detailLevel === 'operational' && detail.decision === 'denied'
+      ? resolveOperatorActionHint(detail.reasonCode, onClose)
+      : null
+
+  const lagSeconds = getReceivedLagSeconds(detail.occurredAt, detail.receivedAt)
+  const lagShort = formatReceivedLagShort(detail.occurredAt, detail.receivedAt)
+
   function handleExplainWithAssistant() {
     if (!assistant) return
     assistant.openAssistantWithEvent({
@@ -993,8 +1259,12 @@ function EventDetailModal({
   return (
     <Modal
       title="Detalle del evento de acceso"
-      description="Resumen operativo del intento de lectura RFID registrado en el área."
-      size="wide"
+      description={
+        detailLevel === 'minimal'
+          ? 'Resumen esencial del intento de acceso registrado en el punto de control.'
+          : 'Resumen operativo del intento de lectura RFID registrado en el área.'
+      }
+      size={detailLevel === 'minimal' ? 'default' : 'wide'}
       onClose={onClose}
     >
       {loading ? (
@@ -1034,58 +1304,77 @@ function EventDetailModal({
             </StatusBadge>
           </div>
         </div>
+
         <div className="detail-item">
           <div className="detail-label">Motivo</div>
           <div className="detail-value">
             {REASON_LABELS[detail.reasonCode] ?? detail.reasonCode}
           </div>
         </div>
-        <div className="detail-item">
-          <div className="detail-label">Empleado</div>
-          <div className="detail-value">
-            {employee
-              ? `${employee.firstName} ${employee.lastName} (${employee.employeeCode})`
-              : 'Tarjeta desconocida / sin empleado'}
+
+        {canViewCatalogs ? (
+          <div className="detail-item">
+            <div className="detail-label">Empleado</div>
+            <div className="detail-value">{resolvedEmployeeLabel}</div>
           </div>
-        </div>
-        <div className="detail-item">
-          <div className="detail-label">Tarjeta RFID</div>
-          <div className="detail-value mono-text" translate="no">
-            {detail.cardUid}
+        ) : (
+          <div className="detail-item">
+            <div className="detail-label">Acreditación</div>
+            <div className="detail-value">
+              {detail.employeeId ? 'Credencial registrada' : 'Tarjeta no registrada'}
+            </div>
           </div>
-        </div>
+        )}
+
+        {canViewCardUids ? (
+          <div className="detail-item">
+            <div className="detail-label">Tarjeta RFID</div>
+            <div className="detail-value mono-text" translate="no">
+              {detail.cardUid}
+            </div>
+          </div>
+        ) : null}
+
         <div className="detail-item">
           <div className="detail-label">Área</div>
           <div className="detail-value">
             {area ? (
-              <>
-                {area.name} (
-                <span className="mono-text" translate="no">
-                  {area.code}
-                </span>
-                )
-              </>
+              canViewCardUids ? (
+                <>
+                  {area.name} (
+                  <span className="mono-text" translate="no">
+                    {area.code}
+                  </span>
+                  )
+                </>
+              ) : (
+                area.name
+              )
             ) : (
               'Área no disponible'
             )}
           </div>
         </div>
-        <div className="detail-item">
-          <div className="detail-label">Controlador</div>
-          <div className="detail-value">
-            {device ? (
-              <>
-                {device.name} (
-                <span className="mono-text" translate="no">
-                  {device.deviceCode}
-                </span>
-                )
-              </>
-            ) : (
-              'Controlador asignado al área'
-            )}
+
+        {canViewCatalogs ? (
+          <div className="detail-item">
+            <div className="detail-label">Controlador</div>
+            <div className="detail-value">
+              {device ? (
+                <>
+                  {device.name} (
+                  <span className="mono-text" translate="no">
+                    {device.deviceCode}
+                  </span>
+                  )
+                </>
+              ) : (
+                'Controlador asignado al área'
+              )}
+            </div>
           </div>
-        </div>
+        ) : null}
+
         <div className="detail-item">
           <div className="detail-label">Ocurrió en el lector</div>
           <div className="detail-value mono-text">
@@ -1094,70 +1383,118 @@ function EventDetailModal({
             </time>
           </div>
         </div>
-        <div className="detail-item">
-          <div className="detail-label">Recibido en el servidor</div>
-          <div className="detail-value mono-text">
-            <time dateTime={detail.receivedAt}>
-              {formatDateTimeWithSeconds(detail.receivedAt)}
-            </time>
+
+        {canViewServerSyncTimings ? (
+          <>
+            <div className="detail-item">
+              <div className="detail-label">Recibido en el servidor</div>
+              <div className="detail-value mono-text">
+                <time dateTime={detail.receivedAt}>
+                  {formatDateTimeWithSeconds(detail.receivedAt)}
+                </time>
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="detail-label">Diferencia lector / servidor</div>
+              <div className="detail-value mono-text">
+                {formatReceivedLag(detail.occurredAt, detail.receivedAt)}
+              </div>
+            </div>
+          </>
+        ) : detailLevel === 'operational' && lagSeconds !== null && lagSeconds >= 60 && lagShort ? (
+          <div className="detail-item">
+            <div className="detail-label">Sincronización</div>
+            <div className="detail-value">Evento enviado en diferido ({lagShort})</div>
           </div>
-        </div>
-        <div className="detail-item">
-          <div className="detail-label">Diferencia lector / servidor</div>
-          <div className="detail-value mono-text">
-            {formatReceivedLag(detail.occurredAt, detail.receivedAt)}
-          </div>
-        </div>
+        ) : null}
       </div>
 
-      <details className="tech-details">
-        <summary className="tech-details-summary">
-          <span>Información técnica y trazabilidad</span>
-          <ChevronDown size={15} aria-hidden="true" />
-        </summary>
-        <div className="tech-details-body">
-          <div className="detail-grid">
-            <div className="detail-item">
-              <div className="detail-label">Identificador del cliente</div>
-              <div className="detail-value mono-text" translate="no">
-                {detail.clientEventId}
-              </div>
-            </div>
-            <div className="detail-item">
-              <div className="detail-label">Época del dispositivo</div>
-              <div className="detail-value mono-text" translate="no">
-                {detail.deviceEpoch ?? 'Sin reportar'}
-              </div>
-            </div>
-            <div className="detail-item">
-              <div className="detail-label">Secuencia del dispositivo</div>
-              <div className="detail-value mono-text" translate="no">
-                {detail.deviceSequence ?? 'Sin reportar'}
-              </div>
-            </div>
-            <div className="detail-item">
-              <div className="detail-label">Identificador del evento</div>
-              <div className="detail-value mono-text" translate="no">
-                {detail.id}
-              </div>
-            </div>
-          </div>
-
+      {operatorHint ? (
+        <div className="action-hint-card" role="region" aria-label="Acción sugerida">
           <div>
-            <div className="detail-label">Metadatos del evento</div>
-            <pre
-              className="code-block"
-              aria-label="Metadatos del evento en formato JSON"
-              translate="no"
-            >
-              {formatMetadata(detail.metadata)}
-            </pre>
+            <h3 className="action-hint-title">{operatorHint.title}</h3>
+            <p className="action-hint-copy">{operatorHint.description}</p>
           </div>
+          <Link to={operatorHint.to} className="btn btn-primary btn-sm" onClick={onClose}>
+            {operatorHint.ctaLabel}
+            <ArrowRight size={14} aria-hidden="true" />
+          </Link>
         </div>
-      </details>
+      ) : null}
+
+      {!canViewFullTechnicalMetadata && (detailLevel === 'audit' || detailLevel === 'operational') ? (
+        <section
+          className="operational-conditions-panel"
+          aria-label="Condiciones operativas reportadas"
+        >
+          <h3 className="operational-conditions-title">Condiciones operativas reportadas</h3>
+          {interpretedConditions.length > 0 ? (
+            <div className="detail-grid">
+              {interpretedConditions.map((item) => (
+                <div key={item.key} className="detail-item">
+                  <div className="detail-label">{item.label}</div>
+                  <div className="detail-value">{item.value}</div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="table-meta" style={{ margin: 0 }}>
+              Sin condiciones adicionales reportadas por el lector.
+            </p>
+          )}
+        </section>
+      ) : null}
+
+      {canViewFullTechnicalMetadata ? (
+        <details className="tech-details">
+          <summary className="tech-details-summary">
+            <span>Información técnica y trazabilidad</span>
+            <ChevronDown size={15} aria-hidden="true" />
+          </summary>
+          <div className="tech-details-body">
+            <div className="detail-grid">
+              <div className="detail-item">
+                <div className="detail-label">Identificador del cliente</div>
+                <div className="detail-value mono-text" translate="no">
+                  {detail.clientEventId}
+                </div>
+              </div>
+              <div className="detail-item">
+                <div className="detail-label">Época del dispositivo</div>
+                <div className="detail-value mono-text" translate="no">
+                  {detail.deviceEpoch ?? 'Sin reportar'}
+                </div>
+              </div>
+              <div className="detail-item">
+                <div className="detail-label">Secuencia del dispositivo</div>
+                <div className="detail-value mono-text" translate="no">
+                  {detail.deviceSequence ?? 'Sin reportar'}
+                </div>
+              </div>
+              <div className="detail-item">
+                <div className="detail-label">Identificador del evento</div>
+                <div className="detail-value mono-text" translate="no">
+                  {detail.id}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="detail-label">Metadatos del evento</div>
+              <pre
+                className="code-block"
+                aria-label="Metadatos del evento en formato JSON"
+                translate="no"
+              >
+                {formatMetadata(detail.metadata)}
+              </pre>
+            </div>
+          </div>
+        </details>
+      ) : null}
 
       <div className="modal-footer">
-        {assistant ? (
+        {assistant && canUseMetadataAssistant ? (
           <button type="button" className="btn btn-secondary" onClick={handleExplainWithAssistant}>
             <Sparkles size={15} aria-hidden="true" />
             <span>Explicar metadatos con el asistente</span>

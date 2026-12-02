@@ -13,16 +13,17 @@ a Internet. Solo el controlador fisico es offline-first.
   `logo/logo_accesa_fondo_blanco.png`, `logo/isotipo_oscuro_transparente.png` y
   `logo/logo_accesa_fondo_blanco_oscuro_transparente.png`, copiados a
   `apps/admin/public/brand/` para adaptarse dinamicamente a modo claro y oscuro.
-- **Paleta y tema:** lenguaje visual minimalista derivado del logotipo, con
-  **tema claro predeterminado** (`#FFFFFF` y `#1E1427`) y **variante oscura**
-  (`#120C18` y `#1E1427`).
-- **Barra lateral:** el boton para ocultar/mostrar la barra lateral vive dentro
-  de la propia barra lateral, manteniendo despejada la barra superior, e incluye
-  el submenu desplegable `Catálogos y equipos` (`Empleados`, `Tarjetas RFID`,
-  `Controladores ESP32`).
-- **Vistas concisas e interactivas:** el panel de control revela detalles
-  operativos al pasar el cursor (hover/foco) sobre tarjetas KPI, areas, pulso de
-  eventos, motivos y controladores; la bitacora permite exportar reportes PDF
+- **Paleta y tema:** sistema visual *Precision Control Room* (ver
+  [`DESIGN.md`](./DESIGN.md)), con **tema claro predeterminado** (`#F3F6FA` y
+  acento operativo `#1D4ED8`) y **variante oscura** (`#0B1120` y `#60A5FA`).
+- **Navegacion rapida y orientada al rol:** la barra superior integra migas de
+  pan contextuales, salto rapido `Ir a…` (`Ctrl+K` / `Cmd+K`) filtrado por
+  permisos y el indicador interactivo de alcance de perfil (`RoleScopePopover`)
+  que explica en un clic lo que el usuario puede ver y hacer.
+- **Vistas claras sin informacion oculta:** el panel de control ofrece accesos
+  directos por perfil y muestra el desglose operativo de KPIs, areas y motivos
+  directamente en pantalla (sin depender de `hover`). La bitacora y los
+  catalogos incluyen chips de filtros rapidos de un clic y exportacion PDF
   (`src/lib/pdfReport.ts`).
 
 ## Stack
@@ -128,22 +129,32 @@ npm run test:watch --workspace @scaccess/admin
 La bitacora de accesos es inmutable: la interfaz no ofrece eliminar eventos ni
 permisos; revocar un permiso conserva el registro historico.
 
-## Roles de la consola
+## Roles y visibilidad progresiva de la consola
 
-- **Administrador (`admin`)**: control total de todos los modulos, incluida la
-  escritura de catalogos, exportacion de reportes PDF, simulador de accesos y
-  gestion de areas, controladores ESP32-S3 y cuentas/roles.
-- **Operador (`operator`)**: operacion diaria con consulta general, escritura
-  sobre empleados, tarjetas RFID y permisos, acceso al simulador y exportacion
-  PDF; sin administracion de areas, controladores ni cuentas/roles.
-- **Auditor (`auditor`)**: consulta en solo lectura del panel de control,
-  catalogos y bitacora con exportacion de reportes PDF; en `/areas` accede al
-  catalogo y al croquis en vivo, sin simulador ni acciones de escritura.
-- **Monitor (`viewer`)**: monitoreo en vivo acotado a `/` (indicadores de
-  areas protegidas y accesos de 24h sin catalogos ni salud de controladores),
-  `/access-events` (bitacora sin filtros de empleado/controlador ni exportacion
-  PDF) y `/areas` (vista directa de Croquis en vivo sin catalogo, simulador ni
-  listado de empleados).
+La consola implementa cuatro niveles de profundidad (`DetailVisibilityTier` en
+`src/lib/permissions.ts`) para que cada perfil vea exactamente la informacion y
+herramientas acordes a su responsabilidad:
+
+- **Administrador (`admin`, visibilidad 100% — `full`)**: unico rol con acceso
+  al 100% del sistema, incluyendo metadatos JSON crudos, trazabilidad interna
+  (`clientEventId`, `deviceEpoch`, `deviceSequence`, IDs internos), diagnosticos
+  de hardware/firmware/`configVersion` en controladores, `uptimeSeconds` de la
+  API, emision de tokens, gestion de areas, controladores ESP32-S3 y cuentas/roles.
+- **Operador (`operator`, operacion diaria — `operational`)**: gestion de
+  empleados, tarjetas RFID y permisos, simulador de accesos y exportacion PDF;
+  bitacora operativa con atajos de resolucion en rechazos y condiciones
+  traducidas al español (sin JSON crudo ni IDs internos del motor); vista de
+  controladores enfocada en conectividad y ubicacion sin diagnosticos de
+  firmware ni gestion de areas/cuentas.
+- **Auditor (`auditor`, auditoria y cumplimiento — `audit`)**: consulta en solo
+  lectura del panel de control, catalogos y bitacora completa (`occurredAt`,
+  `receivedAt` y desfase de sincronizacion), condiciones operativas traducidas al
+  español y exportacion de reportes PDF; sin JSON crudo, IDs internos del motor,
+  diagnosticos de hardware ni acciones de escritura.
+- **Monitor (`viewer`, monitoreo esencial — `minimal`)**: monitoreo en vivo
+  acotado a `/`, `/access-events` y `/areas` (Croquis en vivo directo), sin
+  catalogos, sin UIDs hexadecimales de tarjetas, sin columnas de servidor
+  (`receivedAt`), sin bloques de metadatos ni exportacion PDF.
 
 La interfaz oculta acciones no permitidas, pero la autorizacion real vive en el
 backend. Cada solicitud se valida contra el perfil del usuario y sus roles; las

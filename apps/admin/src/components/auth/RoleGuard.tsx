@@ -25,11 +25,20 @@ export function RoleGuard({ require, children }: RoleGuardProps) {
         Perfil activo: {permissions.profileLabel} · {permissions.profileSummary}
       </p>
       <p className="restricted-card-description">
-        Tu sesión actual no cuenta con autorización para consultar o administrar este módulo.
+        Tu sesión actual no cuenta con autorización para consultar o administrar este módulo. Usa
+        uno de los accesos habilitados para tu perfil:
       </p>
-      <Link to="/" className="btn btn-primary">
-        Volver al panel de control
-      </Link>
+      <div className="restricted-links">
+        <Link to="/" className="btn btn-primary">
+          Volver al panel de control
+        </Link>
+        <Link to="/access-events" className="btn btn-secondary">
+          Bitácora de accesos
+        </Link>
+        <Link to="/areas" className="btn btn-secondary">
+          {permissions.canViewCatalogs ? 'Áreas físicas' : 'Croquis en vivo'}
+        </Link>
+      </div>
     </section>
   )
 }

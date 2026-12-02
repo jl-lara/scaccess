@@ -66,6 +66,7 @@ describe('RBAC permissions and role-adaptive UI', () => {
       expect(resolveWebPermissions(['admin'])).toMatchObject({
         profile: 'admin',
         profileLabel: 'Administrador',
+        detailLevel: 'full',
         isAdmin: true,
         canWriteCatalog: true,
         canManageInfrastructure: true,
@@ -73,11 +74,17 @@ describe('RBAC permissions and role-adaptive UI', () => {
         canViewCatalogs: true,
         canExportReports: true,
         canUseSimulator: true,
+        canViewFullTechnicalMetadata: true,
+        canViewServerSyncTimings: true,
+        canViewCardUids: true,
+        canViewHardwareDiagnostics: true,
+        canUseMetadataAssistant: true,
       })
 
       expect(resolveWebPermissions(['operator'])).toMatchObject({
         profile: 'operator',
         profileLabel: 'Operador',
+        detailLevel: 'operational',
         isAdmin: false,
         canWriteCatalog: true,
         canManageInfrastructure: false,
@@ -85,11 +92,17 @@ describe('RBAC permissions and role-adaptive UI', () => {
         canViewCatalogs: true,
         canExportReports: true,
         canUseSimulator: true,
+        canViewFullTechnicalMetadata: false,
+        canViewServerSyncTimings: false,
+        canViewCardUids: true,
+        canViewHardwareDiagnostics: false,
+        canUseMetadataAssistant: true,
       })
 
       expect(resolveWebPermissions(['auditor'])).toMatchObject({
         profile: 'auditor',
         profileLabel: 'Auditor',
+        detailLevel: 'audit',
         isAdmin: false,
         canWriteCatalog: false,
         canManageInfrastructure: false,
@@ -97,11 +110,17 @@ describe('RBAC permissions and role-adaptive UI', () => {
         canViewCatalogs: true,
         canExportReports: true,
         canUseSimulator: false,
+        canViewFullTechnicalMetadata: false,
+        canViewServerSyncTimings: true,
+        canViewCardUids: true,
+        canViewHardwareDiagnostics: false,
+        canUseMetadataAssistant: true,
       })
 
       expect(resolveWebPermissions(['viewer'])).toMatchObject({
         profile: 'viewer',
         profileLabel: 'Monitor',
+        detailLevel: 'minimal',
         isAdmin: false,
         canWriteCatalog: false,
         canManageInfrastructure: false,
@@ -109,6 +128,11 @@ describe('RBAC permissions and role-adaptive UI', () => {
         canViewCatalogs: false,
         canExportReports: false,
         canUseSimulator: false,
+        canViewFullTechnicalMetadata: false,
+        canViewServerSyncTimings: false,
+        canViewCardUids: false,
+        canViewHardwareDiagnostics: false,
+        canUseMetadataAssistant: false,
       })
     })
 
@@ -150,9 +174,20 @@ describe('RBAC permissions and role-adaptive UI', () => {
       expect(
         screen.queryByRole('region', { name: 'Estado de sincronización de dispositivos' }),
       ).not.toBeInTheDocument()
+      expect(screen.queryByText(/04A1B2C3D4E5F6/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/DEADBEEF1234/)).not.toBeInTheDocument()
 
       const splitContainer = container.querySelector('.dashboard-split')
       expect(splitContainer).toHaveClass('dashboard-split--single')
+    })
+
+    it('hides hardware/firmware strings on DashboardPage for operator while keeping operational KPIs', async () => {
+      renderWithAuth(<DashboardPage />, makeAuth(['operator']))
+
+      expect(await screen.findByText('Lector Entrada Principal')).toBeInTheDocument()
+      expect(screen.queryByText(/Hardware:/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/Firmware:/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/config v/)).not.toBeInTheDocument()
     })
 
     it('uses read-only labels and operational copy on DashboardPage for auditor', async () => {
@@ -385,5 +420,38 @@ describe('RBAC permissions and role-adaptive UI', () => {
         expect(api.listUsers).not.toHaveBeenCalled()
       },
     )
+
+    it('opens RoleScopePopover and filters QuickJumpModal entries by role', async () => {
+      const { fireEvent } = await import('@testing-library/react')
+      render(
+        <MemoryRouter>
+          <AuthContext.Provider value={makeAuth(['viewer'])}>
+            <ThemeProvider>
+              <Routes>
+                <Route element={<AppShell />}>
+                  <Route index element={<h1>Panel</h1>} />
+                </Route>
+              </Routes>
+            </ThemeProvider>
+          </AuthContext.Provider>
+        </MemoryRouter>,
+      )
+
+      const scopeButton = await screen.findByRole('button', {
+        name: /Monitor · Monitoreo en vivo/,
+      })
+      fireEvent.click(scopeButton)
+
+      const scopeRegion = await screen.findByRole('region', { name: 'Alcance del perfil Monitor' })
+      expect(within(scopeRegion).getByText('Monitoreo esencial')).toBeInTheDocument()
+      expect(within(scopeRegion).getByText(/Oculto para este perfil/)).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: /Abrir navegación rápida/i }))
+      const jumpDialog = await screen.findByRole('dialog', { name: 'Ir a módulo o acción' })
+      expect(within(jumpDialog).getByText('Bitácora de accesos')).toBeInTheDocument()
+      expect(within(jumpDialog).getByText('Croquis en vivo')).toBeInTheDocument()
+      expect(within(jumpDialog).queryByText('Empleados')).not.toBeInTheDocument()
+      expect(within(jumpDialog).queryByText('Cuentas y roles')).not.toBeInTheDocument()
+    })
   })
 })

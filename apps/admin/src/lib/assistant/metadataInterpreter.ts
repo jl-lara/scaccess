@@ -523,15 +523,23 @@ function describeTimingLag(occurredAt: string, receivedAt: string): string {
   return `El evento tardó aproximadamente ${minutes} min en sincronizarse con el servidor, señal habitual de operación offline temporal en el ESP32-S3.`
 }
 
+export interface ExplainAccessEventOptions {
+  includeTechnicalTrace?: boolean
+}
+
 /**
  * Construye una explicación operativa completa en español para un evento
  * seleccionado desde el detalle de la bitácora de accesos.
  */
-export function explainAccessEvent(ctx: AssistantEventContext): {
+export function explainAccessEvent(
+  ctx: AssistantEventContext,
+  options: ExplainAccessEventOptions = {},
+): {
   content: string
   metadataItems: AssistantMetadataItem[]
   eventSummary: AssistantEventSummary
 } {
+  const { includeTechnicalTrace = true } = options
   const decisionLabel = DECISION_LABELS[ctx.decision] ?? ctx.decision
   const reasonLabel = REASON_LABELS[ctx.reasonCode as keyof typeof REASON_LABELS] ?? ctx.reasonCode
   const reasonHint =
@@ -548,18 +556,30 @@ export function explainAccessEvent(ctx: AssistantEventContext): {
     '',
     `Lectura: tarjeta ${ctx.cardUid} (${ctx.employeeLabel}) en ${ctx.areaLabel} mediante ${ctx.deviceLabel}.`,
     `Tiempos: ${timingSummary}`,
-    '',
-    'Trazabilidad técnica:',
-    `• clientEventId (${ctx.clientEventId}): identificador único generado por el controlador para evitar duplicados al reenviar eventos sincronizados.`,
-    `• deviceEpoch (${ctx.deviceEpoch ?? 'sin reportar'}) y deviceSequence (${ctx.deviceSequence ?? 'sin reportar'}): marcan el ciclo de arranque del ESP32-S3 y el orden correlativo de cada lectura.`,
   ]
 
+  if (includeTechnicalTrace) {
+    lines.push(
+      '',
+      'Trazabilidad técnica:',
+      `• clientEventId (${ctx.clientEventId}): identificador único generado por el controlador para evitar duplicados al reenviar eventos sincronizados.`,
+      `• deviceEpoch (${ctx.deviceEpoch ?? 'sin reportar'}) y deviceSequence (${ctx.deviceSequence ?? 'sin reportar'}): marcan el ciclo de arranque del ESP32-S3 y el orden correlativo de cada lectura.`,
+    )
+  }
+
   if (metadataItems.length === 0) {
-    lines.push('', 'Metadatos JSON: este evento no incluyó campos técnicos adicionales.')
+    lines.push(
+      '',
+      includeTechnicalTrace
+        ? 'Metadatos JSON: este evento no incluyó campos técnicos adicionales.'
+        : 'Condiciones adicionales: este evento no incluyó parámetros operativos adicionales.',
+    )
   } else {
     lines.push(
       '',
-      `Metadatos JSON: se interpretaron ${metadataItems.length} ${metadataItems.length === 1 ? 'campo técnico' : 'campos técnicos'} debajo.`,
+      includeTechnicalTrace
+        ? `Metadatos JSON: se interpretaron ${metadataItems.length} ${metadataItems.length === 1 ? 'campo técnico' : 'campos técnicos'} debajo.`
+        : `Condiciones operativas interpretadas (${metadataItems.length}) debajo.`,
     )
   }
 

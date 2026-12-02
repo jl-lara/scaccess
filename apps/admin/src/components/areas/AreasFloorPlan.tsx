@@ -324,8 +324,9 @@ function EmployeeChip({
   locationLabel,
   isHighlighted,
   dimmed,
+  showTechnicalDetails,
   onSelect,
-}: EmployeeChipProps) {
+}: EmployeeChipProps & { showTechnicalDetails: boolean }) {
   const movementLabel = presence.movement === 'entry' ? 'Entrada' : 'Salida'
   const toneClass = presence.movement === 'exit' ? ' croquis__chip--exit' : ''
 
@@ -339,19 +340,31 @@ function EmployeeChip({
         event.stopPropagation()
         onSelect(employee.id)
       }}
-      aria-label={`${employee.name}, ${movementLabel} ${formatDateTimeWithSeconds(
-        presence.occurredAt,
-      )}, ${locationLabel}, tarjeta ${presence.cardUid}`}
-      title={`${employee.name} (${employee.code}) — ${movementLabel} · ${formatTime(
-        presence.occurredAt,
-      )}`}
+      aria-label={
+        showTechnicalDetails
+          ? `${employee.name}, ${movementLabel} ${formatDateTimeWithSeconds(
+              presence.occurredAt,
+            )}, ${locationLabel}, tarjeta ${presence.cardUid}`
+          : `Ocupante en ${locationLabel}, ${movementLabel} ${formatDateTimeWithSeconds(
+              presence.occurredAt,
+            )}`
+      }
+      title={
+        showTechnicalDetails
+          ? `${employee.name} (${employee.code}) — ${movementLabel} · ${formatTime(
+              presence.occurredAt,
+            )}`
+          : `${locationLabel} — ${movementLabel} · ${formatTime(presence.occurredAt)}`
+      }
       data-employee-id={employee.id}
     >
       <PersonitaIcon className="croquis__personita-icon" />
-      <span className="sr-only">
-        <span>{employee.name}</span>
-        <span>{employee.code}</span>
-      </span>
+      {showTechnicalDetails ? (
+        <span className="sr-only">
+          <span>{employee.name}</span>
+          <span>{employee.code}</span>
+        </span>
+      ) : null}
     </button>
   )
 }
@@ -364,6 +377,7 @@ interface FloorZoneProps {
   searchActive: boolean
   highlightedEmployeeIds: ReadonlySet<string>
   selectedEmployeeId: string | null
+  showTechnicalDetails: boolean
   onSelectZone: (areaId: string) => void
   onSelectEmployee: (employeeId: string, areaId: string) => void
 }
@@ -376,6 +390,7 @@ function FloorZone({
   searchActive,
   highlightedEmployeeIds,
   selectedEmployeeId,
+  showTechnicalDetails,
   onSelectZone,
   onSelectEmployee,
 }: FloorZoneProps) {
@@ -400,10 +415,20 @@ function FloorZone({
           event.stopPropagation()
           onSelectZone(area.id)
         }}
-        aria-label={`Ver actividad de la zona ${area.name}, código ${area.code}`}
+        aria-label={
+          showTechnicalDetails
+            ? `Ver actividad de la zona ${area.name}, código ${area.code}`
+            : `Ver actividad de la zona ${area.name}`
+        }
       >
         <span className="croquis__zone-name">
-          {area.name} · <span className="croquis__zone-code">{area.code}</span>
+          {area.name}
+          {showTechnicalDetails ? (
+            <>
+              {' '}
+              · <span className="croquis__zone-code">{area.code}</span>
+            </>
+          ) : null}
         </span>
         <span className={area.isActive ? 'status-badge success' : 'status-badge neutral'}>
           {area.isActive ? 'Activa' : 'Inactiva'}
@@ -437,6 +462,7 @@ function FloorZone({
               locationLabel={area.name}
               isHighlighted={selectedEmployeeId === person.employee.id}
               dimmed={searchActive && !highlightedEmployeeIds.has(person.employee.id)}
+              showTechnicalDetails={showTechnicalDetails}
               onSelect={(employeeId) => onSelectEmployee(employeeId, area.id)}
             />
           ))}
@@ -455,6 +481,7 @@ interface ExteriorZoneProps {
   searchActive: boolean
   highlightedEmployeeIds: ReadonlySet<string>
   selectedEmployeeId: string | null
+  showTechnicalDetails: boolean
   onSelectZone: () => void
   onSelectEmployee: (employeeId: string) => void
 }
@@ -466,6 +493,7 @@ function ExteriorZone({
   searchActive,
   highlightedEmployeeIds,
   selectedEmployeeId,
+  showTechnicalDetails,
   onSelectZone,
   onSelectEmployee,
 }: ExteriorZoneProps) {
@@ -503,6 +531,7 @@ function ExteriorZone({
               locationLabel={EXTERIOR_STATE_LABEL}
               isHighlighted={selectedEmployeeId === person.employee.id}
               dimmed={searchActive && !highlightedEmployeeIds.has(person.employee.id)}
+              showTechnicalDetails={showTechnicalDetails}
               onSelect={onSelectEmployee}
             />
           ))}
@@ -525,6 +554,7 @@ interface FloorPlanPanelProps {
   analyzedEvents: number
   simulatedMovements: number
   showSimulationStats: boolean
+  showTechnicalDetails: boolean
   onClose: () => void
   onSelectEmployee: (employeeId: string) => void
 }
@@ -540,6 +570,7 @@ function FloorPlanPanel({
   analyzedEvents,
   simulatedMovements,
   showSimulationStats,
+  showTechnicalDetails,
   onClose,
   onSelectEmployee,
 }: FloorPlanPanelProps) {
@@ -551,8 +582,8 @@ function FloorPlanPanel({
         <div>
           <h3 className="croquis__panel-title">Lectura del plano</h3>
           <p className="croquis__panel-copy">
-            Selecciona una zona o un empleado para revisar quienes estan dentro y sus ultimos
-            movimientos registrados.
+            Selecciona una zona para revisar la ocupación actual y los últimos movimientos
+            registrados.
           </p>
         </div>
 
@@ -589,7 +620,9 @@ function FloorPlanPanel({
   const panelSubtitle = exteriorSelected
     ? EXTERIOR_STATE_LABEL
     : selectedArea
-      ? `${selectedArea.code} · ${getAreaProfile(selectedArea.code).security}`
+      ? showTechnicalDetails
+        ? `${selectedArea.code} · ${getAreaProfile(selectedArea.code).security}`
+        : getAreaProfile(selectedArea.code).security
       : ''
 
   return (
@@ -608,19 +641,29 @@ function FloorPlanPanel({
         <h4>{exteriorSelected ? EXTERIOR_STATE_LABEL : 'Dentro ahora'}</h4>
         {people.length > 0 ? (
           <ul className="croquis__panel-list">
-            {people.map((person) => (
+            {people.map((person, index) => (
               <li key={person.employee.id}>
                 <button
                   type="button"
                   className="croquis__panel-person"
                   onClick={() => onSelectEmployee(person.employee.id)}
-                  aria-label={`Ver movimiento de ${person.employee.name}`}
+                  aria-label={
+                    showTechnicalDetails
+                      ? `Ver movimiento de ${person.employee.name}`
+                      : `Ver movimiento de ocupante ${index + 1}`
+                  }
                 >
-                  <EmployeeAvatar employee={person.employee} />
+                  {showTechnicalDetails ? (
+                    <EmployeeAvatar employee={person.employee} />
+                  ) : null}
                   <span className="croquis__chip-copy">
-                    <span className="croquis__chip-name">{person.employee.name}</span>
+                    <span className="croquis__chip-name">
+                      {showTechnicalDetails ? person.employee.name : `Credencial #${index + 1}`}
+                    </span>
                     <span className="croquis__chip-meta">
-                      {person.employee.code} · {formatTime(person.presence.occurredAt)}
+                      {showTechnicalDetails
+                        ? `${person.employee.code} · ${formatTime(person.presence.occurredAt)}`
+                        : formatTime(person.presence.occurredAt)}
                     </span>
                   </span>
                   <MovementBadge movement={person.presence.movement} />
@@ -649,14 +692,20 @@ function FloorPlanPanel({
                   className={`croquis__timeline-item${entry.simulated ? ' is-simulated' : ''}`}
                 >
                   <MovementBadge movement={entry.movement} />
-                  <span className="croquis__timeline-name">{employee?.name ?? 'Empleado'}</span>
+                  <span className="croquis__timeline-name">
+                    {showTechnicalDetails
+                      ? employee?.name ?? 'Empleado'
+                      : 'Credencial registrada'}
+                  </span>
                   <time className="croquis__timeline-time" dateTime={entry.occurredAt}>
                     {formatDateTimeWithSeconds(entry.occurredAt)}
                   </time>
-                  <span className="croquis__timeline-meta">
-                    Tarjeta {entry.cardUid}
-                    {entry.simulated ? <span className="croquis__sim-tag">Simulado</span> : null}
-                  </span>
+                  {showTechnicalDetails ? (
+                    <span className="croquis__timeline-meta">
+                      Tarjeta {entry.cardUid}
+                      {entry.simulated ? <span className="croquis__sim-tag">Simulado</span> : null}
+                    </span>
+                  ) : null}
                 </li>
               )
             })}
@@ -1429,42 +1478,44 @@ export function AreasFloorPlan({
         </p>
       ) : null}
 
-      <div className="croquis__search">
-        <label className="croquis__search-label" htmlFor="floor-plan-search">
-          Buscar empleado en el croquis
-        </label>
-        <div className="croquis__search-row">
-          <Search size={16} aria-hidden="true" className="croquis__search-icon" />
-          <input
-            id="floor-plan-search"
-            type="search"
-            className="input-control croquis__search-input"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Nombre, código EMP-... o tarjeta"
-            autoComplete="off"
-            spellCheck={false}
-          />
-          {searchActive ? (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setSearch('')}
+      {canViewEmployees ? (
+        <div className="croquis__search">
+          <label className="croquis__search-label" htmlFor="floor-plan-search">
+            Buscar empleado en el croquis
+          </label>
+          <div className="croquis__search-row">
+            <Search size={16} aria-hidden="true" className="croquis__search-icon" />
+            <input
+              id="floor-plan-search"
+              type="search"
+              className="input-control croquis__search-input"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Nombre, código EMP-... o tarjeta"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            {searchActive ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setSearch('')}
+              >
+                Limpiar
+              </button>
+            ) : null}
+          </div>
+          {searchStatus ? (
+            <p
+              className={`croquis__search-status${searchMatches.labels.length === 0 ? ' is-empty' : ''}`}
+              role="status"
+              aria-live="polite"
             >
-              Limpiar
-            </button>
+              {searchStatus}
+            </p>
           ) : null}
         </div>
-        {searchStatus ? (
-          <p
-            className={`croquis__search-status${searchMatches.labels.length === 0 ? ' is-empty' : ''}`}
-            role="status"
-            aria-live="polite"
-          >
-            {searchStatus}
-          </p>
-        ) : null}
-      </div>
+      ) : null}
 
       <div className="croquis__layout">
         <div className="croquis__plan">
@@ -1503,6 +1554,7 @@ export function AreasFloorPlan({
                     searchActive={searchActive}
                     highlightedEmployeeIds={searchMatches.employeeIds}
                     selectedEmployeeId={selectedEmployeeId}
+                    showTechnicalDetails={canViewEmployees}
                     onSelectZone={handleSelectZone}
                     onSelectEmployee={handleSelectEmployee}
                   />
@@ -1518,6 +1570,7 @@ export function AreasFloorPlan({
             searchActive={searchActive}
             highlightedEmployeeIds={searchMatches.employeeIds}
             selectedEmployeeId={selectedEmployeeId}
+            showTechnicalDetails={canViewEmployees}
             onSelectZone={() => handleSelectZone(EXTERIOR_ZONE_ID)}
             onSelectEmployee={(employeeId) => handleSelectEmployee(employeeId, null)}
           />
@@ -1560,6 +1613,7 @@ export function AreasFloorPlan({
           analyzedEvents={serverEvents.length}
           simulatedMovements={simulatedMovements.length}
           showSimulationStats={showSimulator}
+          showTechnicalDetails={canViewEmployees}
           onClose={() => {
             setSelectedZoneId(null)
             setSelectedEmployeeId(null)
@@ -2313,14 +2367,14 @@ const FLOOR_PLAN_STYLES = `
     gap: 0.2rem 0.45rem;
     padding: 0.45rem 0.55rem;
     border: 1px solid var(--fp-border);
-    border-left: 2px solid var(--fp-border-strong);
     border-radius: var(--radius-sm, 6px);
     background: var(--fp-surface);
     font-size: 0.72rem;
   }
 
   .croquis__timeline-item.is-simulated {
-    border-left-color: var(--fp-accent);
+    border-color: var(--fp-accent);
+    background: color-mix(in srgb, var(--fp-accent-soft) 24%, var(--fp-surface));
   }
 
   .croquis__timeline-name {
