@@ -8,11 +8,12 @@ import {
   ProvisionedCredentialsModal,
   type ProvisionedCredentialsInfo,
 } from '../components/ui/ProvisionedCredentialsModal'
+import { QuickFilterChips } from '../components/ui/QuickFilterChips'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { COLD_START_HINT, TableMessage } from '../components/ui/TableMessage'
-import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { EMPLOYEE_STATUS_LABELS, formatCount, formatDateTime } from '../lib/formatters'
+import { usePermissions } from '../lib/permissions'
 import {
   getErrorMessage,
   hasLetters,
@@ -40,8 +41,13 @@ function employeeBadgeVariant(status: EmployeeStatus): 'success' | 'warning' | '
   return 'neutral'
 }
 
+function employeeInitials(firstName: string, lastName: string): string {
+  const letters = `${firstName.trim().charAt(0)}${lastName.trim().charAt(0)}`.toUpperCase()
+  return letters || 'EM'
+}
+
 export function EmployeesPage() {
-  const { canWriteCatalog } = useAuth()
+  const { canWriteCatalog, isAdmin } = usePermissions()
   const [employees, setEmployees] = useState<EmployeeDto[]>([])
   const [pagination, setPagination] = useState<PaginationMeta>(EMPTY_PAGINATION)
   const [page, setPage] = useState(1)
@@ -199,6 +205,48 @@ export function EmployeesPage() {
       ) : null}
 
       <section className="surface-card" aria-label="Directorio de empleados">
+        <QuickFilterChips
+          label="Estado:"
+          ariaLabel="Filtros rápidos de empleados"
+          items={[
+            {
+              id: 'all',
+              label: 'Todos',
+              active: statusFilter === '',
+              onSelect: () => {
+                setStatusFilter('')
+                setPage(1)
+              },
+            },
+            {
+              id: 'active',
+              label: 'Activos',
+              active: statusFilter === 'active',
+              onSelect: () => {
+                setStatusFilter('active')
+                setPage(1)
+              },
+            },
+            {
+              id: 'inactive',
+              label: 'Inactivos',
+              active: statusFilter === 'inactive',
+              onSelect: () => {
+                setStatusFilter('inactive')
+                setPage(1)
+              },
+            },
+            {
+              id: 'suspended',
+              label: 'Suspendidos',
+              active: statusFilter === 'suspended',
+              onSelect: () => {
+                setStatusFilter('suspended')
+                setPage(1)
+              },
+            },
+          ]}
+        />
         <form
           className="table-toolbar"
           role="search"
@@ -333,13 +381,23 @@ export function EmployeesPage() {
                 employees.map((employee) => (
                   <tr key={employee.id}>
                     <td data-label="Empleado">
-                      <div className="cell-stack">
-                        <span className="cell-primary">
-                          {employee.firstName} {employee.lastName}
+                      <div className="employee-identity-cell">
+                        <span className="avatar-initials" aria-hidden="true">
+                          {employeeInitials(employee.firstName, employee.lastName)}
                         </span>
-                        <span className="mono-code" translate="no">
-                          {employee.employeeCode}
-                        </span>
+                        <div className="cell-stack">
+                          <span className="cell-primary">
+                            {employee.firstName} {employee.lastName}
+                          </span>
+                          <span className="mono-code" translate="no">
+                            {employee.employeeCode}
+                          </span>
+                          {isAdmin ? (
+                            <span className="cell-secondary mono-text" translate="no">
+                              ID {employee.id.slice(0, 8)}
+                            </span>
+                          ) : null}
+                        </div>
                       </div>
                     </td>
                     <td data-label="Contacto y adscripción">

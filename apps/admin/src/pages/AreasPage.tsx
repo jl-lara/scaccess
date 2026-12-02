@@ -5,6 +5,7 @@ import { AreasFloorPlan } from '../components/areas/AreasFloorPlan'
 import { Modal } from '../components/ui/Modal'
 import { NoticeBanner } from '../components/ui/NoticeBanner'
 import { Pagination } from '../components/ui/Pagination'
+import { QuickFilterChips } from '../components/ui/QuickFilterChips'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { COLD_START_HINT, TableMessage } from '../components/ui/TableMessage'
 import { api } from '../lib/api'
@@ -175,8 +176,10 @@ export function AreasPage() {
       ) : null}
 
       {canViewCatalogs && !isAdmin ? (
-        <NoticeBanner variant="warning">
-          Puedes consultar el catálogo, pero solo un administrador puede crear o modificar áreas.
+        <NoticeBanner variant="info">
+          {canUseSimulator
+            ? 'Puedes consultar el catálogo, usar el croquis en vivo y el simulador; solo un administrador puede crear o modificar áreas.'
+            : 'Puedes consultar el catálogo y el croquis en vivo, pero solo un administrador puede crear o modificar áreas.'}
         </NoticeBanner>
       ) : null}
 
@@ -223,6 +226,39 @@ export function AreasPage() {
       {canViewCatalogs && effectiveSection === 'catalog' ? (
         <div id="panel-areas-catalog" role="tabpanel" aria-labelledby="tab-areas-catalog">
           <section className="surface-card" aria-label="Catálogo de áreas">
+            <QuickFilterChips
+              label="Estado:"
+              ariaLabel="Filtros rápidos de áreas"
+              items={[
+                {
+                  id: 'all',
+                  label: 'Todas',
+                  active: activeFilter === '',
+                  onSelect: () => {
+                    setActiveFilter('')
+                    setPage(1)
+                  },
+                },
+                {
+                  id: 'active',
+                  label: 'Solo activas',
+                  active: activeFilter === 'true',
+                  onSelect: () => {
+                    setActiveFilter('true')
+                    setPage(1)
+                  },
+                },
+                {
+                  id: 'inactive',
+                  label: 'Solo inactivas',
+                  active: activeFilter === 'false',
+                  onSelect: () => {
+                    setActiveFilter('false')
+                    setPage(1)
+                  },
+                },
+              ]}
+            />
             <form
               className="table-toolbar"
               role="search"
@@ -527,6 +563,10 @@ function AreaFormModal({ area, onClose, onSaved }: AreaFormModalProps) {
                 <div className="detail-value mono-text" translate="no">
                   {area.code}
                 </div>
+              </div>
+              <div className="detail-item">
+                <div className="detail-label">Última actualización</div>
+                <div className="detail-value">{formatDateTime(area.updatedAt)}</div>
               </div>
             </div>
           ) : null}

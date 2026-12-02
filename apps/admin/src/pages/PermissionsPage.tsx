@@ -9,11 +9,12 @@ import type {
 import { Modal } from '../components/ui/Modal'
 import { NoticeBanner } from '../components/ui/NoticeBanner'
 import { Pagination } from '../components/ui/Pagination'
+import { QuickFilterChips } from '../components/ui/QuickFilterChips'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { COLD_START_HINT, TableMessage } from '../components/ui/TableMessage'
-import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { formatCount, formatDateTime } from '../lib/formatters'
+import { usePermissions } from '../lib/permissions'
 import {
   getErrorMessage,
   getMaxPermissionDateValue,
@@ -66,7 +67,7 @@ function formatValidity(permission: AccessPermissionDto): string {
 }
 
 export function PermissionsPage() {
-  const { canWriteCatalog } = useAuth()
+  const { canWriteCatalog } = usePermissions()
   const [permissions, setPermissions] = useState<AccessPermissionDto[]>([])
   const [employees, setEmployees] = useState<EmployeeDto[]>([])
   const [areas, setAreas] = useState<AreaDto[]>([])
@@ -218,6 +219,30 @@ export function PermissionsPage() {
       ) : null}
 
       <section className="surface-card" aria-label="Matriz de permisos de acceso">
+        <QuickFilterChips
+          label="Vigencia:"
+          ariaLabel="Filtros rápidos de permisos"
+          items={[
+            {
+              id: 'all',
+              label: 'Todos',
+              active: !activeOnly,
+              onSelect: () => {
+                setActiveOnly(false)
+                setPage(1)
+              },
+            },
+            {
+              id: 'active-only',
+              label: 'Solo vigentes',
+              active: activeOnly,
+              onSelect: () => {
+                setActiveOnly(true)
+                setPage(1)
+              },
+            },
+          ]}
+        />
         <div
           className="table-toolbar"
           role="search"

@@ -155,33 +155,38 @@ export function AssistantProvider({
     [sendMessage],
   )
 
-  const openAssistantWithEvent = useCallback((eventContext: AssistantEventContext) => {
-    conversationEpochRef.current += 1
-    setIsResponding(false)
-    setActiveEventContext(eventContext)
-    setIsOpen(true)
+  const openAssistantWithEvent = useCallback(
+    (eventContext: AssistantEventContext) => {
+      conversationEpochRef.current += 1
+      setIsResponding(false)
+      setActiveEventContext(eventContext)
+      setIsOpen(true)
 
-    const explanation = explainAccessEvent(eventContext)
-    const nowIso = new Date().toISOString()
+      const explanation = explainAccessEvent(eventContext, {
+        includeTechnicalTrace: permissions.canViewFullTechnicalMetadata,
+      })
+      const nowIso = new Date().toISOString()
 
-    const userMessage: AssistantMessage = {
-      id: nextMessageId('user-event'),
-      sender: 'user',
-      content: `Explicar evento y metadatos (${eventContext.cardUid} · ${eventContext.areaLabel})`,
-      createdAt: nowIso,
-    }
+      const userMessage: AssistantMessage = {
+        id: nextMessageId('user-event'),
+        sender: 'user',
+        content: `Explicar evento y metadatos (${eventContext.cardUid} · ${eventContext.areaLabel})`,
+        createdAt: nowIso,
+      }
 
-    const assistantMessage: AssistantMessage = {
-      id: nextMessageId('assistant-event'),
-      sender: 'assistant',
-      content: explanation.content,
-      createdAt: nowIso,
-      metadataItems: explanation.metadataItems,
-      eventSummary: explanation.eventSummary,
-    }
+      const assistantMessage: AssistantMessage = {
+        id: nextMessageId('assistant-event'),
+        sender: 'assistant',
+        content: explanation.content,
+        createdAt: nowIso,
+        metadataItems: explanation.metadataItems,
+        eventSummary: explanation.eventSummary,
+      }
 
-    setMessages((current) => [...current, userMessage, assistantMessage])
-  }, [])
+      setMessages((current) => [...current, userMessage, assistantMessage])
+    },
+    [permissions.canViewFullTechnicalMetadata],
+  )
 
   const closeAssistant = useCallback(() => {
     setIsOpen(false)

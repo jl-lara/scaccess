@@ -8,6 +8,7 @@ import {
   DEVICES,
   EMPLOYEES,
   EVENT_GRANTED,
+  EVENT_UNKNOWN,
   EVENTS,
   makeAuth,
   paginated,
@@ -57,8 +58,8 @@ describe('AccessEventsPage', () => {
     expect(screen.getByText('1 evento en total')).toBeInTheDocument()
   })
 
-  it('opens the immutable event detail by clicking a row and keeps technical metadata collapsible', async () => {
-    renderWithAuth(<AccessEventsPage />, makeAuth(['auditor']))
+  it('opens full technical metadata and JSON trace exclusively for administrators', async () => {
+    renderWithAuth(<AccessEventsPage />, makeAuth(['admin']))
 
     const table = await screen.findByRole('table')
     const row = within(table).getByText('04A1B2C3D4E5F6').closest('tr')
@@ -80,6 +81,80 @@ describe('AccessEventsPage', () => {
     expect(within(dialog).getByText(/"reader": "PN532"/)).toBeInTheDocument()
     expect(within(dialog).getByText(/"offline": true/)).toBeInTheDocument()
     expect(api.getAccessEvent).toHaveBeenCalledWith('event-1')
+  })
+
+  it('shows translated operational conditions without raw JSON or internal IDs to auditors', async () => {
+    renderWithAuth(<AccessEventsPage />, makeAuth(['auditor']))
+
+    const table = await screen.findByRole('table')
+    const row = within(table).getByText('04A1B2C3D4E5F6').closest('tr')
+    if (!row) throw new Error('No se encontro la fila del evento concedido')
+
+    fireEvent.click(row)
+
+    const dialog = await screen.findByRole('dialog', { name: /Detalle del evento/i })
+    expect(await within(dialog).findByText('Condiciones operativas reportadas')).toBeInTheDocument()
+    expect(within(dialog).getByText('PN532')).toBeInTheDocument()
+    expect(within(dialog).getByText('-62 dBm (Buena)')).toBeInTheDocument()
+    expect(within(dialog).queryByText('Información técnica y trazabilidad')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('client-evt-1')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/"reader": "PN532"/)).not.toBeInTheDocument()
+  })
+
+  it('shows actionable resolution hints for denied events to operators without server sync columns', async () => {
+    vi.mocked(api.getAccessEvent).mockResolvedValueOnce(EVENT_UNKNOWN)
+    renderWithAuth(<AccessEventsPage />, makeAuth(['operator']))
+
+    const table = await screen.findByRole('table')
+    expect(screen.queryByRole('columnheader', { name: 'Recibido (servidor)' })).not.toBeInTheDocument()
+
+    const deniedRow = within(table).getByText('DEADBEEF1234').closest('tr')
+    if (!deniedRow) throw new Error('No se encontro la fila del evento denegado')
+    fireEvent.click(deniedRow)
+
+    const dialog = await screen.findByRole('dialog', { name: /Detalle del evento/i })
+    expect(await within(dialog).findByText('Credencial sin registrar')).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: /Ir a Tarjetas RFID/i })).toHaveAttribute(
+      'href',
+      '/credentials',
+    )
+    expect(within(dialog).queryByText('Información técnica y trazabilidad')).not.toBeInTheDocument()
+  })
+
+  it('hides card UIDs, server timings and metadata details from viewer (Monitor)', async () => {
+    renderWithAuth(<AccessEventsPage />, makeAuth(['viewer']))
+
+    const table = await screen.findByRole('table')
+    expect(screen.queryByRole('columnheader', { name: 'Recibido (servidor)' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('UID de tarjeta')).not.toBeInTheDocument()
+    expect(within(table).queryByText('04A1B2C3D4E5F6')).not.toBeInTheDocument()
+    expect(within(table).queryByText('DEADBEEF1234')).not.toBeInTheDocument()
+    expect(within(table).getByText('Credencial registrada')).toBeInTheDocument()
+
+    const detailButtons = within(table).getAllByRole('button', { name: /Ver detalle/i })
+    fireEvent.click(detailButtons[0]!)
+
+    const dialog = await screen.findByRole('dialog', { name: /Detalle del evento/i })
+    expect(within(dialog).queryByText('Información técnica y trazabilidad')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('Condiciones operativas reportadas')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('Recibido en el servidor')).not.toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole('button', { name: 'Explicar metadatos con el asistente' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('applies one-click quick filter chips', async () => {
+    renderWithAuth(<AccessEventsPage />, makeAuth(['operator']))
+
+    await screen.findByRole('table')
+    const chips = screen.getByRole('group', { name: 'Filtros rápidos de bitácora' })
+    fireEvent.click(within(chips).getByRole('button', { name: 'Solo denegados' }))
+
+    await waitFor(() => {
+      expect(api.listAccessEvents).toHaveBeenLastCalledWith(
+        expect.objectContaining({ decision: 'denied', page: 1 }),
+      )
+    })
   })
 
   it('applies decision filter immediately and normalized UID filter on search submit', async () => {

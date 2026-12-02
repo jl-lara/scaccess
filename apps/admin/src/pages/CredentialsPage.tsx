@@ -9,11 +9,12 @@ import type {
 import { Modal } from '../components/ui/Modal'
 import { NoticeBanner } from '../components/ui/NoticeBanner'
 import { Pagination } from '../components/ui/Pagination'
+import { QuickFilterChips } from '../components/ui/QuickFilterChips'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { COLD_START_HINT, TableMessage } from '../components/ui/TableMessage'
-import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { CREDENTIAL_STATUS_LABELS, formatCount, formatDateTime } from '../lib/formatters'
+import { usePermissions } from '../lib/permissions'
 import {
   getErrorMessage,
   isValidCardUid,
@@ -42,7 +43,7 @@ function credentialBadgeVariant(status: CredentialStatus): 'success' | 'danger' 
 }
 
 export function CredentialsPage() {
-  const { canWriteCatalog } = useAuth()
+  const { canWriteCatalog, isAdmin } = usePermissions()
   const [credentials, setCredentials] = useState<CredentialDto[]>([])
   const [employees, setEmployees] = useState<EmployeeDto[]>([])
   const [pagination, setPagination] = useState<PaginationMeta>(EMPTY_PAGINATION)
@@ -251,6 +252,57 @@ export function CredentialsPage() {
       ) : null}
 
       <section className="surface-card" aria-label="Inventario de tarjetas RFID">
+        <QuickFilterChips
+          label="Estado:"
+          ariaLabel="Filtros rápidos de tarjetas RFID"
+          items={[
+            {
+              id: 'all',
+              label: 'Todas',
+              active: statusFilter === '',
+              onSelect: () => {
+                setStatusFilter('')
+                setPage(1)
+              },
+            },
+            {
+              id: 'active',
+              label: 'Activas',
+              active: statusFilter === 'active',
+              onSelect: () => {
+                setStatusFilter('active')
+                setPage(1)
+              },
+            },
+            {
+              id: 'blocked',
+              label: 'Bloqueadas',
+              active: statusFilter === 'blocked',
+              onSelect: () => {
+                setStatusFilter('blocked')
+                setPage(1)
+              },
+            },
+            {
+              id: 'lost',
+              label: 'Extraviadas',
+              active: statusFilter === 'lost',
+              onSelect: () => {
+                setStatusFilter('lost')
+                setPage(1)
+              },
+            },
+            {
+              id: 'retired',
+              label: 'Retiradas',
+              active: statusFilter === 'retired',
+              onSelect: () => {
+                setStatusFilter('retired')
+                setPage(1)
+              },
+            },
+          ]}
+        />
         <form
           className="table-toolbar"
           role="search"
@@ -408,6 +460,11 @@ export function CredentialsPage() {
                           <span className="cell-secondary">
                             {credential.label ?? 'Sin etiqueta'}
                           </span>
+                          {isAdmin ? (
+                            <span className="cell-secondary mono-text" translate="no">
+                              ID {credential.id.slice(0, 8)}
+                            </span>
+                          ) : null}
                         </div>
                       </td>
                       <td data-label="Titular">

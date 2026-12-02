@@ -14,6 +14,7 @@ import {
   ProvisionedCredentialsModal,
   type ProvisionedCredentialsInfo,
 } from '../components/ui/ProvisionedCredentialsModal'
+import { QuickFilterChips } from '../components/ui/QuickFilterChips'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { COLD_START_HINT, TableMessage } from '../components/ui/TableMessage'
 import { useAuth } from '../context/AuthContext'
@@ -216,6 +217,39 @@ export function UsersPage() {
       ) : null}
 
       <section className="surface-card" aria-label="Cuentas administrativas">
+        <QuickFilterChips
+          label="Estado:"
+          ariaLabel="Filtros rápidos de cuentas"
+          items={[
+            {
+              id: 'all',
+              label: 'Todas',
+              active: statusFilter === '',
+              onSelect: () => {
+                setStatusFilter('')
+                setPage(1)
+              },
+            },
+            {
+              id: 'active',
+              label: 'Activas',
+              active: statusFilter === 'active',
+              onSelect: () => {
+                setStatusFilter('active')
+                setPage(1)
+              },
+            },
+            {
+              id: 'disabled',
+              label: 'Deshabilitadas',
+              active: statusFilter === 'disabled',
+              onSelect: () => {
+                setStatusFilter('disabled')
+                setPage(1)
+              },
+            },
+          ]}
+        />
         <form
           className="table-toolbar"
           role="search"
@@ -333,11 +367,16 @@ export function UsersPage() {
                   return (
                     <tr key={user.id}>
                       <td data-label="Cuenta">
-                        <div className="cell-stack">
-                          <span className="cell-primary">{user.email}</span>
-                          <span className="cell-secondary mono-text" translate="no">
-                            Auth {user.authUserId.slice(0, 8)}
+                        <div className="employee-identity-cell">
+                          <span className="avatar-initials" aria-hidden="true">
+                            {user.email.slice(0, 2).toUpperCase()}
                           </span>
+                          <div className="cell-stack">
+                            <span className="cell-primary">{user.email}</span>
+                            <span className="cell-secondary mono-text" translate="no">
+                              Auth {user.authUserId.slice(0, 8)}
+                            </span>
+                          </div>
                         </div>
                       </td>
                       <td data-label="Empleado vinculado">

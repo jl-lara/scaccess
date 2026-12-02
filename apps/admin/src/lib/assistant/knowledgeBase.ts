@@ -34,6 +34,13 @@ export function getContextualSuggestions(
   permissions: WebPermissions,
 ): string[] {
   if (isRoute(pathname, '/access-events')) {
+    if (!permissions.canUseMetadataAssistant) {
+      return [
+        '¿Qué significan los motivos de denegación?',
+        '¿Qué puede consultar el perfil Monitor?',
+        '¿Cómo leer el croquis en vivo y el aforo por área?',
+      ]
+    }
     const prompts = [
       '¿Cuál es la diferencia entre Ocurrió (lector) y Recibido (servidor)?',
       '¿Qué significan los motivos de denegación?',
@@ -99,9 +106,8 @@ export function getContextualSuggestions(
   if (!permissions.canViewCatalogs) {
     return [
       '¿Qué puede consultar el perfil Monitor?',
-      '¿Cuál es la diferencia entre Ocurrió (lector) y Recibido (servidor)?',
+      '¿Qué significan los motivos de denegación?',
       '¿Cómo leer el croquis en vivo y el aforo por área?',
-      '¿Cómo interpreto los metadatos JSON de un evento?',
     ]
   }
 
@@ -298,22 +304,24 @@ export class LocalKnowledgeAssistantProvider implements AssistantProvider {
     const { message, pageContext, eventContext } = request
     const { pathname, permissions } = pageContext
 
-    // 1. Detectar JSON pegado directamente en el mensaje
-    const extractedJson = extractJsonFromText(message)
-    if (extractedJson) {
-      const items = interpretMetadataObject(extractedJson)
-      if (items.length === 0) {
+    // 1. Detectar JSON pegado directamente en el mensaje (solo para perfiles con acceso técnico)
+    if (permissions.canUseMetadataAssistant) {
+      const extractedJson = extractJsonFromText(message)
+      if (extractedJson) {
+        const items = interpretMetadataObject(extractedJson)
+        if (items.length === 0) {
+          return {
+            content:
+              'Detecté un objeto JSON válido, pero está vacío ({}), por lo que no contiene metadatos técnicos para interpretar.',
+            metadataItems: [],
+            suggestions: getContextualSuggestions(pathname, permissions),
+          }
+        }
         return {
-          content:
-            'Detecté un objeto JSON válido, pero está vacío ({}), por lo que no contiene metadatos técnicos para interpretar.',
-          metadataItems: [],
+          content: `Interpreté ${items.length} ${items.length === 1 ? 'campo' : 'campos'} de los metadatos JSON proporcionados:`,
+          metadataItems: items,
           suggestions: getContextualSuggestions(pathname, permissions),
         }
-      }
-      return {
-        content: `Interpreté ${items.length} ${items.length === 1 ? 'campo' : 'campos'} de los metadatos JSON proporcionados:`,
-        metadataItems: items,
-        suggestions: getContextualSuggestions(pathname, permissions),
       }
     }
 
@@ -324,7 +332,9 @@ export class LocalKnowledgeAssistantProvider implements AssistantProvider {
       eventContext &&
       matchesAny(normalized, ['este evento', 'evento actual', 'analizar evento', 'explica el evento'])
     ) {
-      const explanation = explainAccessEvent(eventContext)
+      const explanation = explainAccessEvent(eventContext, {
+        includeTechnicalTrace: permissions.canViewFullTechnicalMetadata,
+      })
       return {
         content: explanation.content,
         metadataItems: explanation.metadataItems,
@@ -507,17 +517,23 @@ export class LocalKnowledgeAssistantProvider implements AssistantProvider {
     }
 
     // 14. Respuesta de respaldo adaptada al perfil
-    const capabilitiesNote = permissions.canViewCatalogs
+    const capabilitiesNote = permissions.canUseMetadataAssistant
       ? 'Puedo ayudarte a interpretar metadatos JSON, revisar motivos de denegación, validar formatos de UID RFID, entender la sincronización de controladores ESP32, exportar PDF o consultar las reglas del croquis.'
-      : 'Puedo ayudarte a interpretar metadatos JSON de eventos, entender los motivos de denegación, distinguir la hora del lector vs servidor y leer la ocupación del croquis en vivo.'
+      : 'Puedo ayudarte a entender los motivos de denegación en pantalla, las alertas por área y cómo leer la ocupación del croquis en vivo.'
 
     return {
-      content: [
-        `No identifiqué una consulta específica para "${message.trim()}".`,
-        '',
-        capabilitiesNote,
-        'También puedes pegar directamente un bloque JSON de metadatos para obtener su traducción campo por campo.',
-      ].join('\n'),
+      content: permissions.canUseMetadataAssistant
+        ? [
+            `No identifiqué una consulta específica para "${message.trim()}".`,
+            '',
+            capabilitiesNote,
+            'También puedes pegar directamente un bloque JSON de metadatos para obtener su traducción campo por campo.',
+          ].join('\n')
+        : [
+            `No identifiqué una consulta específica para "${message.trim()}".`,
+            '',
+            capabilitiesNote,
+          ].join('\n'),
       suggestions: getContextualSuggestions(pathname, permissions),
     }
   }

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-export type NoticeVariant = 'error' | 'warning' | 'success'
+export type NoticeVariant = 'error' | 'warning' | 'success' | 'info'
 
 export interface NoticeBannerProps {
   variant: NoticeVariant

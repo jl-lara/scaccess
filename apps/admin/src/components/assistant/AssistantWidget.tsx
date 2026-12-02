@@ -131,7 +131,9 @@ export function AssistantWidget() {
               <div>
                 <h2 className="assistant-title">Asistente operativo Accesa</h2>
                 <p className="assistant-subtitle">
-                  Ayuda y metadatos · Perfil {permissions.profileLabel}
+                  {permissions.canUseMetadataAssistant
+                    ? `Ayuda y metadatos · Perfil ${permissions.profileLabel}`
+                    : `Guía en vivo · Perfil ${permissions.profileLabel}`}
                 </p>
               </div>
             </div>
@@ -172,8 +174,9 @@ export function AssistantWidget() {
                   <span>Guía contextual para {permissions.profileLabel}</span>
                 </div>
                 <p className="assistant-welcome-copy">
-                  Consulta dudas operativas sobre la bitácora, motivos de denegación, tarjetas RFID,
-                  conectividad de controladores o pega un JSON de metadatos para interpretarlo.
+                  {permissions.canUseMetadataAssistant
+                    ? 'Consulta dudas operativas sobre la bitácora, motivos de denegación, tarjetas RFID, conectividad de controladores o pega un JSON de metadatos para interpretarlo.'
+                    : 'Consulta dudas sobre los motivos de acceso en pantalla, el aforo por área y la lectura del croquis en vivo.'}
                 </p>
                 <div className="assistant-suggestions" role="group" aria-label="Consultas sugeridas">
                   {suggestions.map((prompt) => (
@@ -222,7 +225,9 @@ export function AssistantWidget() {
 
           <form className="assistant-composer" onSubmit={handleSubmit}>
             <label className="sr-only" htmlFor="accesa-assistant-input">
-              Escribe tu consulta o pega metadatos JSON
+              {permissions.canUseMetadataAssistant
+                ? 'Escribe tu consulta o pega metadatos JSON'
+                : 'Escribe tu consulta sobre monitoreo en vivo'}
             </label>
             <textarea
               ref={inputRef}
@@ -232,7 +237,11 @@ export function AssistantWidget() {
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={handleTextareaKeyDown}
-              placeholder="Pregunta sobre Accesa o pega metadatos JSON…"
+              placeholder={
+                permissions.canUseMetadataAssistant
+                  ? 'Pregunta sobre Accesa o pega metadatos JSON…'
+                  : 'Pregunta sobre Accesa o el croquis en vivo…'
+              }
             />
             <div className="assistant-composer-footer">
               <span className="assistant-composer-hint">

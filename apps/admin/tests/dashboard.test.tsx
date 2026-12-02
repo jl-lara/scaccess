@@ -315,7 +315,7 @@ describe('DashboardPage', () => {
     expect(within(devicePanel).getByText('Mostrando 5 de 7 controladores.')).toBeInTheDocument()
   })
 
-  it('reveals extra details on hover for KPI cards, areas, pulse timeline, and devices', async () => {
+  it('shows operational breakdowns directly without requiring hover and inspects pulse timeline', async () => {
     render(
       <MemoryRouter>
         <AuthContext.Provider value={mockAuthValue}>
@@ -329,50 +329,28 @@ describe('DashboardPage', () => {
       await screen.findByRole('img', { name: 'Gráfica de últimos eventos de acceso' }),
     ).toBeInTheDocument()
 
+    // Quick actions bar is rendered for admin
+    const quickActions = screen.getByRole('region', { name: 'Acciones rápidas' })
+    expect(within(quickActions).getByRole('link', { name: /Cuentas y roles/i })).toBeInTheDocument()
+
+    // KPI breakdowns are immediately visible without hover
     const employeesKpiCard = screen.getByText('Empleados activos').closest<HTMLElement>('.kpi-card')
     if (!employeesKpiCard) throw new Error('Expected employees KPI card')
-
-    const employeesSlot = employeesKpiCard.querySelector('.kpi-detail-slot')
-    expect(employeesSlot).not.toBeNull()
-    expect(screen.queryByText('Inactivos / baja: 1')).not.toBeInTheDocument()
-    fireEvent.mouseEnter(employeesKpiCard)
-    expect(employeesKpiCard).toHaveClass('is-hovered')
-    expect(employeesKpiCard.querySelector('.kpi-detail-slot')).toBe(employeesSlot)
     expect(within(employeesKpiCard).getByText('Inactivos / baja: 1')).toBeInTheDocument()
     expect(within(employeesKpiCard).getByText('Personal activo: 75% del padrón')).toBeInTheDocument()
-    fireEvent.mouseLeave(employeesKpiCard)
-    expect(employeesKpiCard.querySelector('.kpi-detail-slot')).toBe(employeesSlot)
-    expect(screen.queryByText('Inactivos / baja: 1')).not.toBeInTheDocument()
 
     const deniedKpiCard = screen
       .getByText('Accesos denegados (24h)')
       .closest<HTMLElement>('.kpi-card')
     if (!deniedKpiCard) throw new Error('Expected denied KPI card')
-
-    const deniedSlot = deniedKpiCard.querySelector('.kpi-detail-slot')
-    expect(deniedSlot).not.toBeNull()
-    fireEvent.mouseEnter(deniedKpiCard)
-    expect(deniedKpiCard.querySelector('.kpi-detail-slot')).toBe(deniedSlot)
     expect(within(deniedKpiCard).getByText('Total evaluados (24h): 20')).toBeInTheDocument()
     expect(
       within(deniedKpiCard).getByText('Motivo principal: Tarjeta desconocida'),
     ).toBeInTheDocument()
-    fireEvent.mouseLeave(deniedKpiCard)
 
     const areaRow = screen.getByText('Entrada Principal').closest<HTMLElement>('.area-row')
     if (!areaRow) throw new Error('Expected Entrada Principal area row')
-
-    const areaSlot = areaRow.querySelector('.area-detail-slot')
-    expect(areaSlot).not.toBeNull()
-    fireEvent.mouseEnter(areaRow)
-    expect(areaRow).toHaveClass('is-hovered')
-    expect(areaRow.querySelector('.area-detail-slot')).toBe(areaSlot)
     expect(within(areaRow).getByText('50% aprobación · 2 lecturas recientes')).toBeInTheDocument()
-    fireEvent.mouseLeave(areaRow)
-    expect(areaRow.querySelector('.area-detail-slot')).toBe(areaSlot)
-    expect(
-      within(areaRow).queryByText('50% aprobación · 2 lecturas recientes'),
-    ).not.toBeInTheDocument()
 
     const grantedPulseBar = screen.getByTitle(/04A1B2C3D4E5F6/)
     const pulsePanel = grantedPulseBar.closest<HTMLElement>('.chart-subpanel')
@@ -393,29 +371,16 @@ describe('DashboardPage', () => {
 
     const reasonRow = screen.getByText('Tarjeta desconocida').closest<HTMLElement>('.reason-row')
     if (!reasonRow) throw new Error('Expected reason row')
-
-    fireEvent.mouseEnter(reasonRow)
-    expect(reasonRow).toHaveClass('is-hovered')
     expect(within(reasonRow).getByText('1 (50%)')).toBeInTheDocument()
-    fireEvent.mouseLeave(reasonRow)
-    expect(within(reasonRow).getByText('1')).toBeInTheDocument()
 
+    // Admin sees full hardware and firmware diagnostics on device cards
     const deviceRow = screen
       .getByText('Lector Entrada Principal')
       .closest<HTMLElement>('.device-compact-row')
     if (!deviceRow) throw new Error('Expected device row')
-
-    const deviceSlot = deviceRow.querySelector('.device-extra-slot')
-    expect(deviceSlot).not.toBeNull()
-    fireEvent.mouseEnter(deviceRow)
-    expect(deviceRow).toHaveClass('is-hovered')
-    expect(deviceRow.querySelector('.device-extra-slot')).toBe(deviceSlot)
     expect(within(deviceRow).getByText('Hardware: ESP32-S3')).toBeInTheDocument()
     expect(within(deviceRow).getByText('Firmware: 1.0.0')).toBeInTheDocument()
     expect(within(deviceRow).getByText('Áreas: 1')).toBeInTheDocument()
-    fireEvent.mouseLeave(deviceRow)
-    expect(deviceRow.querySelector('.device-extra-slot')).toBe(deviceSlot)
-    expect(within(deviceRow).queryByText('Hardware: ESP32-S3')).not.toBeInTheDocument()
   })
 
   it('shows En línea badge in DashboardPage when device lastSeenAt is within threshold (H6)', async () => {
