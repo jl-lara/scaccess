@@ -50,3 +50,7 @@ backups/
 # Python cache
 __pycache__/
 *.py[cod]
+
+docs/STAGE-4-DEPLOYMENT.docx
+accesa-promocional.mp4
+.agents
