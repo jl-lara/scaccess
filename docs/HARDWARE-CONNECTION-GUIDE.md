@@ -1,33 +1,29 @@
-# Guía Detallada de Conexión de Hardware con la API y el Sistema (ESP32 Estándar y ESP32-S3 + RC522)
+# Guía Detallada de Conexión de Hardware con la API y el Sistema (ESP32 + RC522)
 
 **Proyecto:** Sistema de Control de Acceso (**Accesa / SCAccess**)  
 **Institución:** Universidad Tecnológica de Tijuana (UTT)  
-**Hardware cubierto:** **ESP32 Estándar (`ESP-WROOM-32` / DevKit V1 — configuración principal de armado)** y **ESP32-S3 (`DevKitC-1` — referencia original de arquitectura)** con lector RFID **MFRC522 (`RC522`)**.  
-**Alcance:** Protección eléctrica anti-daños, ensamblaje paso a paso para ambos modelos, preparación del backend (`/api/v1`) y consola web, firmware completo *offline-first* en C++ adaptable automáticamente por `#ifdef`, protocolo de pruebas y catálogo exhaustivo de solución de problemas.
+**Hardware objetivo:** Microcontrolador **ESP32 (`ESP-WROOM-32` / `ESP32 DevKit V1`)** + lector RFID **MFRC522 (`RC522`, 13.56 MHz)** + módulo de relé optoacoplado + cerradura eléctrica de 12 V DC.  
+**Alcance:** Protección eléctrica preventiva, diagrama de conexión pin a pin, ensamblaje paso a paso, preparación del backend (`/api/v1`) y consola web, firmware completo *offline-first* de doble núcleo en C++, protocolo de pruebas y catálogo exhaustivo de solución de problemas.
 
 ---
 
 ## Tabla de Contenidos
 
-1. [Arquitectura de Integración Hardware–API y Compatibilidad ESP32 / ESP32-S3](#1-arquitectura-de-integración-hardwareapi-y-compatibilidad-esp32--esp32-s3)
-2. [Lista de Materiales (BOM) y Protocolo Anti-Quemaduras Eléctricas](#2-lista-de-materiales-bom-y-protocolo-anti-quemaduras-eléctricas)
-3. [Conexión Física Paso a Paso (Pinout ESP32 Normal vs ESP32-S3)](#3-conexión-física-paso-a-paso-pinout-esp32-normal-vs-esp32-s3)
+1. [Arquitectura de Integración Hardware–API (Offline-First)](#1-arquitectura-de-integración-hardwareapi-offline-first)
+2. [Lista de Materiales (BOM) y Reglas de Protección Eléctrica](#2-lista-de-materiales-bom-y-reglas-de-protección-eléctrica)
+3. [Diagrama de Conexión y Pinout Paso a Paso (ESP32 + RC522)](#3-diagrama-de-conexión-y-pinout-paso-a-paso-esp32--rc522)
 4. [Preparación Paso a Paso del Lado de la API y Consola Web](#4-preparación-paso-a-paso-del-lado-de-la-api-y-consola-web)
 5. [Contratos Técnicos y Reglas de Negocio para el Firmware](#5-contratos-técnicos-y-reglas-de-negocio-para-el-firmware)
-6. [Entorno de Desarrollo y Código Completo Auto-Adaptable (`#ifdef`)](#6-entorno-de-desarrollo-y-código-completo-auto-adaptable-ifdef)
+6. [Entorno de Desarrollo y Código Completo del Dispositivo (ESP32)](#6-entorno-de-desarrollo-y-código-completo-del-dispositivo-esp32)
 7. [Protocolo de Pruebas Paso a Paso (End-to-End y Offline)](#7-protocolo-de-pruebas-paso-a-paso-end-to-end-y-offline)
 8. [Catálogo Exhaustivo de Posibles Problemas y Soluciones (Troubleshooting)](#8-catálogo-exhaustivo-de-posibles-problemas-y-soluciones-troubleshooting)
 9. [Lista Rápida de Verificación Pre-Demo / Pre-Producción](#9-lista-rápida-de-verificación-pre-demo--pre-producción)
 
 ---
 
-## 1. Arquitectura de Integración Hardware–API y Compatibilidad ESP32 / ESP32-S3
+## 1. Arquitectura de Integración Hardware–API (Offline-First)
 
-Conforme a [ARCHITECTURE.md](ARCHITECTURE.md) y [ADR-0006](adr/0006-edge-offline-first.md), **únicamente el controlador físico opera bajo un modelo *offline-first***. El diseño de la API (`/api/v1`) es completamente agnóstico al modelo exacto de microcontrolador: tanto un **ESP32 estándar (`ESP-WROOM-32` / `ESP32 DevKit V1` / `NodeMCU-32S`)** como un **ESP32-S3 (`DevKitC-1`)** se comunican mediante exactamente los mismos contratos HTTP/JSON y tokens `Bearer devtok_<id>.<secret>`.
-
-> [!IMPORTANT]
-> **Contingencia de laboratorio (reemplazo de ESP32-S3 por ESP32 normal):**  
-> **Del lado de la API, Base de Datos, Consola Web y App Móvil NO se requiere cambiar ni una línea de código.** Incluso si ya habías registrado el dispositivo en la consola web como `ESP32-S3`, puedes reutilizar el mismo `deviceCode` y su mismo `DEVICE_TOKEN` (o editar el campo informativo `hardwareModel` a `"ESP32-WROOM-32"`). Lo que **sí cambia de forma crítica** es el **cableado físico (bus SPI)** y el **perfil de compilación**, documentados en las Secciones 3 y 6.
+Conforme a [ARCHITECTURE.md](ARCHITECTURE.md) y [ADR-0006](adr/0006-edge-offline-first.md), **únicamente el controlador físico ESP32 opera bajo un modelo *offline-first***. Ni la consola web administrativa (`apps/admin`) ni la aplicación móvil (`apps/mobile`) almacenan catálogos locales para autorizar puertas; el **ESP32** toma el 100 % de las decisiones físicas en sitio consultando su memoria local y sincroniza de manera asíncrona con el backend (`apps/api`).
 
 ```mermaid
 sequenceDiagram
@@ -45,7 +41,7 @@ sequenceDiagram
     API-->>Admin: Token único: devtok_<id>.<secret> (una sola vez)
 
     loop Sincronización periódica no bloqueante (cada 45 s)
-        Core0->>API: GET /api/v1/health (solo si requiere despertar cold start)
+        Core0->>API: GET /api/v1/health (cuando requiere despertar cold start)
         Core0->>API: GET /devices/{deviceCode}/sync (Bearer + If-None-Match)
         alt Cambio en configuración (200 OK)
             API-->>Core0: JSON (areas, employees, credentials, permissions, ETag)
@@ -72,94 +68,129 @@ sequenceDiagram
     end
 ```
 
-### Comparativa técnica entre ESP32 Estándar y ESP32-S3 en este proyecto
+### Aprovechamiento de los dos núcleos del ESP32 (`ESP-WROOM-32`)
 
-| Característica | **ESP32 Estándar (`ESP-WROOM-32` / DevKit V1)** *(Principal actual)* | **ESP32-S3 (`DevKitC-1`)** *(Referencia ADR)* |
-| :--- | :--- | :--- |
-| **Procesador** | Dual-Core Xtensa LX6 @ 240 MHz | Dual-Core Xtensa LX7 @ 240 MHz |
-| **Memoria SRAM / PSRAM** | 520 KB SRAM (usualmente sin PSRAM; ~160 KB libres con TLS) | 512 KB SRAM + 2/8 MB PSRAM opcional |
-| **Memoria Flash (`LittleFS`)** | 4 MB estándar (`~1.5 MB` para `LittleFS`, > 4,000 eventos offline) | 8 MB o 16 MB Flash |
-| **Interfaz USB a PC** | Puente externo **`CP2102`** o **`CH340`** (requiere driver en Windows) | USB nativo (`GPIO19/20`) + puente UART externo |
-| **Bus SPI Recomendado** | **VSPI** (`SS=5`, `SCK=18`, `MOSI=23`, `MISO=19`) | **FSPI** (`SS=10`, `SCK=12`, `MOSI=11`, `MISO=13`) |
-| **Pines Prohibidos Críticos** | **`GPIO 6–11` (Flash interna)**, `GPIO 12` (`VDD_SDIO`), `34–39` (solo entrada) | `GPIO 0, 3, 45, 46` (strapping), `GPIO 26–37` (PSRAM) |
-| **Tamaño de lote `POST`** | `20` eventos por lote (protege RAM durante cifrado TLS) | `30`–`50` eventos por lote |
+El microcontrolador **ESP32** cuenta con dos núcleos Xtensa LX6 a 240 MHz y 520 KB de SRAM. Para garantizar respuesta instantánea en puerta incluso con conexiones lentas o caídas de Internet, el firmware divide las tareas con FreeRTOS:
 
-Ambos modelos cuentan con **dos núcleos a 240 MHz**, por lo que el firmware mantiene la misma división FreeRTOS: **Core 1** dedicado en tiempo real al lector RC522 y la cerradura (`< 35 ms`), y **Core 0** dedicado a Wi-Fi, NTP y peticiones HTTP/TLS sin congelar jamás la puerta.
+- **Core 1 (Tiempo Real en Puerta):** atiende exclusivamente el bus **VSPI** del lector **RC522**, evalúa credenciales contra la caché en RAM, activa el relé mediante temporizador no bloqueante (`millis()`), maneja LEDs/buzzer y escribe cada evento en `LittleFS`. Tiempo de decisión típico: **15 a 35 ms**.
+- **Core 0 (Sincronización y Red):** gestiona la reconexión Wi-Fi 2.4 GHz, reloj NTP, chequeo de despertar `/api/v1/health`, descarga diferencial de configuración (`GET .../sync`) y envío por lotes de hasta `20` eventos (`POST .../events/sync`). Aunque el servidor tarde 25 segundos en despertar de un *cold start* en Render Free, **el lector RFID jamás se detiene ni se bloquea**.
 
 ---
 
-## 2. Lista de Materiales (BOM) y Protocolo Anti-Quemaduras Eléctricas
+## 2. Lista de Materiales (BOM) y Reglas de Protección Eléctrica
 
-### 2.1 Lista de materiales actualizada
+### 2.1 Lista de materiales requerida
 
 | Componente | Modelo Recomendado | Cant. | Voltaje Operativo | Función en el Sistema |
 | :--- | :--- | :---: | :--- | :--- |
-| **Microcontrolador** | **`ESP32 DevKit V1` (`ESP-WROOM-32`, 30 o 38 pines)** *(o `ESP32-S3-DevKitC-1`)* | 1 | Lógica **3.3 V** (entrada `5V` por USB **o** `5.0 V` regulados en `VIN`) | Procesamiento dual-core, Wi-Fi 2.4 GHz, pila TLS, almacenamiento `LittleFS` y `NVS`. |
+| **Microcontrolador** | `ESP32 DevKit V1` (`ESP-WROOM-32`, 30 o 38 pines) | 1 | Lógica **3.3 V** (alimentación `5V` por USB **o** `5.0 V` regulados en `VIN`) | Procesamiento dual-core, Wi-Fi 2.4 GHz, pila TLS, almacenamiento `LittleFS` y `NVS`. |
 | **Lector RFID** | `MFRC522` (`RC522`) 13.56 MHz | 1 | **3.3 V DC estrictos** (pines SPI tolerantes a 3.3 V) | Lectura del UID de credenciales ISO/IEC 14443A (MIFARE Classic 1K / Ultralight / NTAG). |
 | **Credenciales RFID** | Tarjetas o llaveros MIFARE 13.56 MHz | 3+ | Pasivas (RF) | Identificación física de empleados (UID de 4 o 7 bytes). **No usar tarjetas de 125 kHz**. |
 | **Módulo de Relé** | Relé de 1 canal **optoacoplado** (5 V con disparo 3.3 V) | 1 | `VCC` 5 V, señal `IN` compatible 3.3 V | Aísla eléctricamente el pin del ESP32 respecto a la etapa de potencia de 12 V. |
 | **Cerradura Eléctrica** | Solenoide 12 V DC (*Fail-Secure*) o electroimán | 1 | **12 V DC** (0.5 A – 1.2 A) | Actuador físico de apertura de puerta o maqueta. |
-| **Diodo de Protección** | Rectificador **`1N4007`** (obligatorio) | 1 | 1000 V / 1 A | Diodo *flyback* en antiparalelo sobre la cerradura para suprimir picos inductivos. |
+| **Diodo de Protección** | Rectificador **`1N4007`** (obligatorio) | 1 | 1000 V / 1 A | Diodo *flyback* en antiparalelo sobre la cerradura para absorber picos inductivos. |
 | **Indicadores Visuales** | LED Verde + LED Rojo + LED Azul (5 mm) | 3 | ~2.0–3.2 V DC | Verde: `granted`; Rojo: `denied`; Azul: sincronizando / cola offline pendiente. |
 | **Resistencias** | 220 Ω o 330 Ω (1/4 W) | 3 | — | Limitación de corriente para proteger los GPIOs del ESP32 (`< 10 mA` por pin). |
-| **Indicador Acústico** | Buzzer activo de 3.3 V (`< 20 mA`) | 1 | **3.3 V DC** | Confirmación sonora (`1 beep` = acceso; `3 beeps` = denegado). |
+| **Indicador Acústico** | Buzzer activo de 3.3 V (`< 20 mA`) | 1 | **3.3 V DC** | Confirmación sonora (`1 beep` = concedido; `3 beeps` = denegado). |
 | **Botón Selector / Salida** | Pulsador momentáneo o switch SPST | 1 | 3.3 V (`INPUT_PULLUP` interno) | Alterna sentido `entry` / `exit` para el Croquis de Áreas en vivo. |
-| **Reloj RTC (Opcional)** | Módulo `DS3231` I2C con pila `CR2032` | 1 | **3.3 V DC** | Conserva `occurredAt` exacto ante apagón total sin acceso inicial a NTP. |
-| **Fuente Principal** | Eliminador regulado 12 V DC @ 2 A – 3 A | 1 | Salida 12 V DC | Alimenta la cerradura y el convertidor reductor Buck. |
+| **Reloj RTC (Opcional)** | Módulo `DS3231` I2C con pila `CR2032` | 1 | **3.3 V DC** | Mantiene `occurredAt` exacto ante apagón total sin acceso inicial a NTP. |
+| **Fuente Principal** | Eliminador regulado 12 V DC @ 2 A – 3 A | 1 | Salida 12 V DC | Alimenta la cerradura eléctrica y el convertidor reductor Buck. |
 | **Regulador Reductor** | Convertidor Buck DC-DC `LM2596` o `MP1584` | 1 | Entrada 12 V -> Salida calibrada a **5.00 V DC** | Alimenta `VCC` del relé y `VIN` del ESP32 (cuando opera sin cable USB). |
 | **Capacitores Filtro** | 1× Electrolítico `100 µF` (16 V+) + 1× Cerámico `100 nF` | 2 | — | Desacoplo en `3V3`/`GND` cerca del RC522 y estabilidad ante picos Wi-Fi. |
 
 ---
 
-### 2.2 Las 5 reglas de oro para NO quemar tu ESP32 restante
+### 2.2 Las 5 reglas de oro para proteger el ESP32 contra quemaduras
 
 > [!CAUTION]
-> **Lee y verifica estos 5 puntos con multímetro antes de energizar tu ESP32 normal por primera vez:**
-> 1. **Jamás metas `+12 V` a los rieles de la protoboard:** un solo cable suelto de `12 V` que roce un `GPIO` o el riel de `3.3 V` destruye instantáneamente el chip ESP32. Lleva el cable `+12 V` de la fuente **directamente** al tornillo `COM` del relé y del tornillo `NO` a la cerradura mediante borneras o capuchones aislados, lejos de la protoboard.
-> 2. **No conectes alimentación externa en `VIN`/`5V` y el cable USB de la laptop al mismo tiempo:** en muchas placas clon `ESP32 DevKit V1`, el diodo de protección USB (`B5819`) es débil o no aísla bien si el Buck entrega `5.15 V`, provocando retorno de corriente o quemando el regulador `AMS1117-3.3`. **Mientras depures con cable USB conectado a la PC, deja desconectado el cable `OUT+` del Buck hacia `VIN` del ESP32** (el ESP32 se alimentará del USB; el Buck de `5.0 V` puede seguir alimentando `VCC` del módulo de relé compartiendo `GND`). Cuando pases a operación autónoma sin PC, quita el USB y conecta `OUT+` (`5.00 V` medidos) a `VIN`.
-> 3. **Calibra el `LM2596` en vacío antes de conectarlo:** los módulos `LM2596` nuevos vienen de fábrica con el tornillo ajustado a **11.5 V – 12 V** a la salida. Si lo conectas sin haber girado antes el potenciómetro (a veces 15–20 vueltas en sentido antihorario) hasta medir **5.00 V**, quemarás el regulador `AMS1117` y el ESP32 en menos de un segundo.
-> 4. **Diodo `1N4007` obligatorio en la cerradura:** sin este diodo, al apagarse la cerradura de 12 V la bobina devuelve un latigazo de **-100 V a -200 V** que perfora reguladores y reinicia o quema el microcontrolador. La **franja plateada (cátodo)** va al positivo (`+12 V` del borne `NO`) y el lado sin franja al negativo (`GND`).
-> 5. **El pin `3.3V` del RC522 va estrictamente a `3V3`:** jamás a `VIN` ni a `5V`.
+> **Verifica estos 5 puntos con multímetro antes de energizar el circuito:**
+> 1. **Mantén los `+12 V` completamente fuera de la protoboard:** un roce accidental de `12 V` contra cualquier `GPIO` o el riel de `3.3 V` destruye el chip ESP32 al instante. Conecta el `+12 V` directamente con borneras de tornillo entre la fuente, el borne `COM` del relé y la cerradura.
+> 2. **Nunca conectes alimentación externa en `VIN`/`5V` y el cable USB de la PC al mismo tiempo:** en placas `ESP32 DevKit V1`, el diodo Schottky entre USB y `VIN` puede dañarse o retornar corriente hacia el puerto USB si el Buck entrega voltaje simultáneo. **Mientras conectes el ESP32 por USB a la computadora, deja desconectado el cable `OUT+` del Buck hacia `VIN`** (el Buck de `5.00 V` solo alimenta `VCC` del relé compartiendo `GND`). Conecta `OUT+` a `VIN` únicamente cuando operes sin cable USB.
+> 3. **Calibra el `LM2596` en vacío antes de conectarlo:** de fábrica, el potenciómetro del `LM2596` suele venir arriba de `11 V`. Energízalo solo, gira el tornillo hasta medir **5.00 V ± 0.05 V** en `OUT+`/`OUT-` y apágalo antes de cablear el resto.
+> 4. **Instala siempre el diodo `1N4007` en la cerradura:** sin diodo *flyback*, al abrirse el relé la bobina devuelve un pulso inverso de `-100 V` a `-200 V` que quema el regulador `AMS1117-3.3` o reinicia el ESP32. La **franja plateada (cátodo)** va hacia el positivo (`+12 V` del borne `NO`) y el extremo negro al negativo (`GND`).
+> 5. **Conecta `3.3V` del RC522 únicamente al pin `3V3` del ESP32 (jamás a `5V` o `VIN`):** si reutilizas un módulo RC522 de un circuito previo que sufrió sobretensión, mide primero resistencia entre su pin `3.3V` y `GND`; si marca menos de `100 Ω` (cortocircuito), descártalo antes de conectarlo al ESP32.
 
 ---
 
-## 3. Conexión Física Paso a Paso (Pinout ESP32 Normal vs ESP32-S3)
+## 3. Diagrama de Conexión y Pinout Paso a Paso (ESP32 + RC522)
 
-### 3.1 Trampas de pines específicas del ESP32 Normal (`ESP-WROOM-32`)
+### 3.1 Pines seguros y pines prohibidos en el ESP32 (`ESP-WROOM-32`)
 
-Si conectas el **ESP32 normal** usando los pines de la guía original del ESP32-S3 (`GPIO 9, 10, 11, 12, 13`), **el ESP32 normal no arrancará**. Respeta estas restricciones del `ESP-WROOM-32`:
+El módulo `ESP-WROOM-32` tiene pines con funciones internas fijas que **no** deben tocarse:
 
-- **PROHIBIDOS ABSOLUTOS (`GPIO 6, 7, 8, 9, 10, 11`):** están unidos internamente a los chips de memoria Flash SPI del módulo `WROOM-32` (en placas de 38 pines aparecen etiquetados como `CLK`, `SD0`, `SD1`, `SD2`, `SD3`, `CMD` o `GPIO6..11`). **No conectes absolutamente nada en ellos.**
-- **Evitar `GPIO 12` (`MTDI`):** es pin de configuración de voltaje interno de Flash (`VDD_SDIO`). Si el RC522 o un periférico lo pone en `HIGH` durante el encendido, el ESP32 entra en bucle `flash read err, 1000`.
-- **Evitar `GPIO 0`, `GPIO 2` y `GPIO 15` para cargas fijas:** son pines de *boot strapping* (`GPIO 2` además suele tener soldado el LED integrado de la placa).
-- **Pines solo de entrada (`GPIO 34, 35, 36/VP, 39/VN`):** **no tienen etapa de salida (`OUTPUT`)** ni resistencias `INPUT_PULLUP` internas. No sirven para relé, LEDs, buzzer ni botones sin resistencia externa.
-- **Reservados para Monitor Serie (`UART0`):** `GPIO 1` (`TX0`) y `GPIO 3` (`RX0`).
+- **PROHIBIDOS ABSOLUTOS (`GPIO 6, 7, 8, 9, 10, 11`):** están conectados internamente a la memoria Flash SPI del módulo (en placas de 38 pines aparecen como `CLK`, `SD0`, `SD1`, `SD2`, `SD3`, `CMD`). Conectar cualquier cable ahí bloquea el procesador.
+- **Evitar `GPIO 12` (`MTDI`):** define el voltaje interno de la memoria Flash al encender (`3.3 V` vs `1.8 V`). Si arranca en `HIGH`, provoca reinicio infinito (`flash read err, 1000`).
+- **Evitar `GPIO 0`, `GPIO 2` y `GPIO 15` para cargas permanentes:** pines de arranque (*boot strapping*; `GPIO 2` además controla el LED integrado de la placa).
+- **Solo entrada (`GPIO 34, 35, 36/VP, 39/VN`):** **carecen de circuito de salida (`OUTPUT`)** y no poseen resistencias `INPUT_PULLUP` internas. No sirven para accionar relés, LEDs, buzzers ni botones directos a tierra.
+- **Reservados para USB-Serie (`UART0`):** `GPIO 1` (`TX0`) y `GPIO 3` (`RX0`).
 
-### 3.2 Tabla maestra de conexiones (Columna principal: ESP32 Normal | Referencia: ESP32-S3)
+### 3.2 Tabla maestra de conexiones del ESP32
 
-El firmware de la Sección 6 selecciona automáticamente la columna correcta al compilar gracias a `#if defined(CONFIG_IDF_TARGET_ESP32S3)`:
+Toda la comunicación con el lector RFID utiliza el bus hardware nativo **VSPI** del ESP32:
 
-| Módulo / Periférico | Pin en el Módulo | **Pin en ESP32 Normal (`WROOM-32`)** *(Usar este)* | Pin en ESP32-S3 *(Referencia)* | Función / Notas Técnicas |
-| :--- | :--- | :---: | :---: | :--- |
-| **RFID RC522** | `SDA` (`SS` / `CS`) | **`GPIO 5`** | `GPIO 10` | Selección de esclavo SPI (`VSPI CS0` en ESP32). |
-| **RFID RC522** | `SCK` | **`GPIO 18`** | `GPIO 12` | Reloj SPI (`VSPI CLK` en ESP32). |
-| **RFID RC522** | `MOSI` | **`GPIO 23`** | `GPIO 11` | Datos Maestro -> Esclavo (`VSPI MOSI`). |
-| **RFID RC522** | `MISO` | **`GPIO 19`** | `GPIO 13` | Datos Esclavo -> Maestro (`VSPI MISO`). |
-| **RFID RC522** | `IRQ` | *Sin conectar* | *Sin conectar* | No requerido en modo polling. |
-| **RFID RC522** | `GND` | **`GND`** | `GND` | Tierra común + capacitor `100 nF` hacia `3V3`. |
-| **RFID RC522** | `RST` | **`GPIO 22`** | `GPIO 9` | Reset por hardware del lector RFID. |
-| **RFID RC522** | `3.3V` | **`3V3`** | `3V3` | **Estricto 3.3 V DC** (nunca `VIN` ni `5V`). |
-| **Módulo Relé** | `IN` (Señal) | **`GPIO 26`** | `GPIO 14` | `GPIO 26` es estable al reset (evita aperturas fantasma). |
-| **Módulo Relé** | `VCC` (`DC+`) | **`5.0 V` (Buck `OUT+`)** | `5.0 V` (Buck) | Alimentación de la bobina de 5 V del módulo de relé. |
-| **Módulo Relé** | `GND` (`DC-`) | **`GND`** | `GND` | Tierra común unificada. |
-| **LED Verde (Acceso)** | Ánodo (`+`) vía 220 Ω | **`GPIO 25`** | `GPIO 15` | Cátodo (`-`) a `GND`. Encendido al conceder acceso. |
-| **LED Rojo (Denegado)** | Ánodo (`+`) vía 220 Ω | **`GPIO 33`** | `GPIO 16` | Cátodo (`-`) a `GND`. Encendido al denegar acceso. |
-| **LED Azul (Sync/Cola)** | Ánodo (`+`) vía 220 Ω | **`GPIO 32`** | `GPIO 17` | Parpadea al sincronizar; fijo si hay cola offline pendiente. |
-| **Buzzer Activo 3.3 V** | Positivo (`+`) | **`GPIO 27`** | `GPIO 21` | Negativo (`-`) a `GND`. Si consume `> 20 mA`, usar `2N2222`. |
-| **Selector Entrada/Salida** | Terminal A | **`GPIO 4`** | `GPIO 4` | Terminal B a `GND`. Usa `INPUT_PULLUP` (`HIGH`=`entry`, `LOW`=`exit`). |
-| **RTC DS3231 (Opcional)** | `SDA` / `SCL` | **`GPIO 21` / `GPIO 17`** | `GPIO 8` / `GPIO 18` | `VCC` a `3V3`, `GND` a `GND` (`SCL` en `17` deja libre `22` para `RST`). |
+| Módulo / Periférico | Pin en el Módulo | **Pin en ESP32 (`ESP-WROOM-32`)** | Función / Notas Técnicas |
+| :--- | :--- | :---: | :--- |
+| **RFID RC522** | `SDA` (`SS` / `CS`) | **`GPIO 5`** | Selección de esclavo SPI (`VSPI CS0`). |
+| **RFID RC522** | `SCK` | **`GPIO 18`** | Reloj del bus SPI (`VSPI CLK`). |
+| **RFID RC522** | `MOSI` | **`GPIO 23`** | Datos Maestro -> Esclavo (`VSPI MOSI`). |
+| **RFID RC522** | `MISO` | **`GPIO 19`** | Datos Esclavo -> Maestro (`VSPI MISO`). |
+| **RFID RC522** | `IRQ` | *Sin conectar* | No utilizado por la librería `MFRC522` en modo polling. |
+| **RFID RC522** | `GND` | **`GND`** | Tierra común + capacitor `100 nF` hacia `3V3`. |
+| **RFID RC522** | `RST` | **`GPIO 22`** | Reset por hardware del lector RFID. |
+| **RFID RC522** | `3.3V` | **`3V3`** | **Estricto 3.3 V DC** (jamás `VIN` ni `5V`). |
+| **Módulo Relé** | `IN` (Señal) | **`GPIO 26`** | Estable durante el arranque (sin pulsos fantasma al reiniciar). |
+| **Módulo Relé** | `VCC` (`DC+`) | **`5.0 V` (Buck `OUT+`)** | Alimentación de la bobina de 5 V del módulo de relé. |
+| **Módulo Relé** | `GND` (`DC-`) | **`GND`** | Tierra común unificada. |
+| **LED Verde (Acceso)** | Ánodo (`+`) vía 220 Ω | **`GPIO 25`** | Cátodo (`-`) a `GND`. Encendido al conceder acceso. |
+| **LED Rojo (Denegado)** | Ánodo (`+`) vía 220 Ω | **`GPIO 33`** | Cátodo (`-`) a `GND`. Encendido al denegar acceso. |
+| **LED Azul (Sync/Cola)** | Ánodo (`+`) vía 220 Ω | **`GPIO 32`** | Parpadea al sincronizar; fijo si hay eventos pendientes offline. |
+| **Buzzer Activo 3.3 V** | Positivo (`+`) | **`GPIO 27`** | Negativo (`-`) a `GND`. Si consume `> 20 mA`, intercalar NPN `2N2222`. |
+| **Botón Entrada/Salida** | Terminal A | **`GPIO 4`** | Terminal B a `GND`. Usa `INPUT_PULLUP` (`HIGH`=`entry`, `LOW`=`exit`). |
+| **RTC DS3231 (Opcional)** | `SDA` / `SCL` | **`GPIO 21` / `GPIO 17`** | `VCC` a `3V3`, `GND` a `GND` (`SCL` en `17` deja libre `GPIO 22` para `RST`). |
 
-### 3.3 Diagrama esquemático de potencia y control (ESP32 Normal `WROOM-32`)
+---
+
+### 3.3 Diagrama de Conexión General y Pin a Pin
+
+![Diagrama de conexión eléctrica ESP32 + RC522 + Relé + Cerradura 12V](esp32-wiring-diagram.svg)
+
+#### Vista lógica de interconexión (Mermaid)
+
+```mermaid
+flowchart LR
+    subgraph PWR["Etapa de Alimentación (Fuera de Protoboard)"]
+        PSU["Fuente 12V DC (>= 2A)"]
+        BUCK["Regulador Buck LM2596\n(Ajustado a 5.00 V DC)"]
+        PSU -->|"+12V"| BUCK
+    end
+
+    subgraph MCU["Controlador ESP32 (ESP-WROOM-32)"]
+        ESP["ESP32 DevKit V1\nLógica 3.3V · Wi-Fi 2.4 GHz"]
+    end
+
+    subgraph RFID_BOX["Lector RFID MFRC522 (13.56 MHz)"]
+        RC["RC522\nSDA · SCK · MOSI · MISO · RST · 3.3V"]
+    end
+
+    subgraph UI_BOX["Indicadores y Sentido"]
+        LEDS["LED Verde (GPIO 25)\nLED Rojo (GPIO 33)\nLED Azul (GPIO 32)\nBuzzer (GPIO 27)\nBotón Entry/Exit (GPIO 4)"]
+    end
+
+    subgraph LOCK_BOX["Etapa Aislada de Cerradura"]
+        RLY["Módulo Relé Optoacoplado\n(VCC 5V · IN · COM · NO)"]
+        LOCK["Cerradura Solenoide 12V DC\n+ Diodo 1N4007 (Franja a +)"]
+    end
+
+    BUCK -.->|"5.00V a VIN (solo sin USB)"| ESP
+    BUCK -->|"5.00V a VCC"| RLY
+    PSU -->|"+12V directo a COM"| RLY
+    RLY -->|"Borne NO (+12V conmutado)"| LOCK
+    ESP -->|"3V3 + VSPI (GPIO 5,18,23,19,22)"| RC
+    ESP -->|"GPIO 25, 33, 32, 27, 4"| LEDS
+    ESP -->|"GPIO 26 -> IN"| RLY
+```
+
+#### Esquema rápido en texto para verificación en mesa de trabajo
 
 ```text
 +110/220V AC ---> [ Fuente 12V DC / 2A+ ] -----------------------+--------------------+
@@ -175,7 +206,7 @@ El firmware de la Sección 6 selecciona automáticamente la columna correcta al 
             v                         v                       (K Franja)  (+)         |
      Pin [VIN / 5V]              Pin [VCC]                    [1N4007]  [Cerradura]   |
    +------------------+        +-------------+                (A Ánodo) [Solenoide]   |
-   |  ESP32 Normal    |------->| IN (GPIO26) |                   |      [ 12V DC  ]   |
+   |  ESP32 DevKit V1 |------->| IN (GPIO26) |                   |      [ 12V DC  ]   |
    |  (ESP-WROOM-32)  |        | GND         |                   +---------+          |
    |                  |        +------+------+                             |          |
    |  3V3     GPIO5  -+---+           |                                   (-)         |
@@ -186,27 +217,25 @@ El firmware de la Sección 6 selecciona automáticamente la columna correcta al 
        +------------> [ LEDs (25,33,32) + Buzzer (27) + Botón (4) ]
 ```
 
-### 3.4 Procedimiento seguro de ensamblaje en 7 pasos
+### 3.4 Procedimiento de ensamblaje seguro paso a paso
 
-1. **Ajustar el Buck `LM2596` desconectado de todo:** energiza la fuente de 12 V conectada solo al `IN+`/`IN-` del Buck. Mide `OUT+`/`OUT-` y gira el tornillo del potenciómetro hasta clavar **5.00 V ± 0.05 V**. Desenergiza.
-2. **Probar el ESP32 normal solo por USB primero:** conecta únicamente el ESP32 desnudo a la PC por USB, verifica que Windows detecte el puerto `COM` (`CP210x` o `CH340`) y que el regulador `AMS1117` no se caliente. Desconecta el USB.
-3. **Cablear el lector RC522 al bus VSPI (`GPIO 5, 18, 23, 19, 22`):** asegúrate de que la tira de pines del RC522 esté soldada. Conecta `3.3V` del RC522 al pin `3V3` del ESP32 y `GND` a `GND`, añadiendo el capacitor de `100 nF` lo más cerca posible del RC522.
-4. **Instalar LEDs, resistencias, buzzer y botón:** LED Verde en `GPIO 25`, Rojo en `GPIO 33`, Azul en `GPIO 32` (cada uno con resistencia de 220–330 Ω a `GND`), buzzer en `GPIO 27` y botón/switch en `GPIO 4` a `GND`.
-5. **Conectar la señal del relé optoacoplado:** lleva `GPIO 26` a `IN` del módulo de relé, `OUT+` (`5.00 V`) del Buck a `VCC` del relé, y `OUT-` del Buck a `GND` del relé y a `GND` del ESP32. *(Si tu módulo de relé tiene jumper `JD-VCC / VCC`, mantenlo puesto para prueba simple o alimenta `JD-VCC` con `5V` del Buck y `VCC` con `3V3` del ESP32 para aislamiento óptico total).*
-6. **Cablear la cerradura de 12 V lejos de la protoboard:** une `+12 V` al tornillo `COM` del relé, `NO` al positivo de la cerradura (*Fail-Secure*), negativo de la cerradura a `GND` de la fuente de 12 V, y atornilla ahí mismo el diodo **`1N4007`** (franja hacia `+12 V`).
-7. **Inspección final con multímetro en continuidad y voltaje:** confirma que **no haya corto** entre `3V3` y `GND` ni entre `5V` y `GND`. Para las primeras pruebas con Monitor Serie en PC, **deja el pin `VIN` del ESP32 sin conectar al Buck** (usa solo el USB para alimentar el ESP32).
+1. **Ajustar el Buck `LM2596` desconectado de todo:** conecta solo la fuente de 12 V a `IN+`/`IN-` del Buck, mide la salida con multímetro y calibra exactamente **5.00 V ± 0.05 V**. Desconecta la fuente.
+2. **Validar el ESP32 solo por USB:** conecta el ESP32 desnudo a la computadora mediante un cable USB de datos, confirma que aparezca el puerto `COM` en Windows (`CP2102` o `CH340`) y que el regulador `AMS1117` se mantenga frío. Desconecta el USB.
+3. **Cablear el lector RC522 al bus VSPI (`GPIO 5, 18, 23, 19, 22`):** verifica que la tira de pines del RC522 esté soldada. Une `3.3V` del RC522 al pin `3V3` del ESP32 y `GND` a `GND` con cables cortos (`< 15 cm`), colocando el capacitor cerámico de `100 nF` entre `3.3V` y `GND` junto al lector.
+4. **Conectar indicadores y botón:** instala resistencias de 220–330 Ω en serie con el LED Verde (`GPIO 25`), LED Rojo (`GPIO 33`) y LED Azul (`GPIO 32`), el buzzer activo en `GPIO 27` y el pulsador/selector de sentido entre `GPIO 4` y `GND`.
+5. **Conectar la entrada lógica del relé:** une `GPIO 26` a `IN` del módulo de relé, `OUT+` (`5.00 V`) del Buck a `VCC` del relé, y `OUT-` del Buck tanto a `GND` del relé como al `GND` del ESP32.
+6. **Cablear la cerradura de 12 V con su diodo `1N4007`:** fuera de la protoboard, lleva `+12 V` al borne `COM` del relé y del borne `NO` al positivo de la cerradura (*Fail-Secure*; usar `NC` si es electroimán *Fail-Safe*). Conecta el negativo de la cerradura a `GND` de la fuente de 12 V y atornilla en paralelo el diodo **`1N4007`** (**franja plateada hacia `+12 V`**).
+7. **Verificación final antes de energizar:** comprueba con el multímetro que no exista continuidad entre `3V3` y `GND` ni entre `5V` y `GND`. Durante las pruebas conectado por USB a tu laptop, mantén el pin `VIN` del ESP32 desconectado del Buck.
 
 ---
 
 ## 4. Preparación Paso a Paso del Lado de la API y Consola Web
 
-El backend (`apps/api`) no requiere ninguna modificación para trabajar con un ESP32 estándar. A continuación se detalla qué preparar en servidor y base de datos.
-
 ### 4.1 Configuración del servidor API (`apps/api`)
 
 #### Escenario A: Pruebas en Red Local (LAN con PC de desarrollo)
 
-1. Copia `.env.example` a `.env` en la raíz del monorepo y configura tus credenciales de PostgreSQL/Supabase:
+1. Copia `.env.example` a `.env` en la raíz del monorepo y completa tus credenciales de PostgreSQL/Supabase:
 
    ```env
    NODE_ENV=development
@@ -219,9 +248,9 @@ El backend (`apps/api`) no requiere ninguna modificación para trabajar con un E
    SUPABASE_SERVICE_ROLE_KEY=<service-role-key>
    ```
 
-   > **Nota sobre `CORS_ORIGIN`:** El middleware `cors` solo restringe navegadores web (`apps/admin`). Las peticiones HTTP desde el ESP32 no envían cabecera `Origin`, por lo que **no son bloqueadas por CORS**.
+   > **Nota sobre `CORS_ORIGIN`:** El middleware `cors` solo aplica a navegadores web (`apps/admin`). Las peticiones HTTP directas desde el ESP32 no envían cabecera `Origin`, por lo que **no son bloqueadas por CORS**.
 
-2. Genera el cliente Prisma y arranca la API:
+2. Genera el cliente Prisma e inicia la API:
 
    ```bash
    npm install
@@ -229,13 +258,13 @@ El backend (`apps/api`) no requiere ninguna modificación para trabajar con un E
    npm run dev
    ```
 
-3. **Obtén la IP LAN real de tu computadora** (el ESP32 **no** puede usar `localhost` ni `127.0.0.1` porque apuntaría a sí mismo):
+3. **Obtén la dirección IPv4 LAN de tu computadora** (en el código del ESP32 **jamás** uses `localhost` ni `127.0.0.1` porque apuntaría al propio microcontrolador):
 
    ```powershell
    Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -match 'Wi-Fi|Ethernet' } | Select-Object InterfaceAlias, IPAddress
    ```
 
-4. **Permite el puerto TCP `3000` en el Firewall de Windows** (PowerShell como Administrador):
+4. **Abre el puerto TCP `3000` en el Firewall de Windows** (PowerShell como Administrador):
 
    ```powershell
    New-NetFirewallRule -DisplayName "SCAccess API Dev 3000" -Direction Inbound -Protocol TCP -LocalPort 3000 -Action Allow -Profile Private
@@ -244,16 +273,16 @@ El backend (`apps/api`) no requiere ninguna modificación para trabajar con un E
 #### Escenario B: Pruebas contra API Desplegada en Render (`HTTPS`)
 
 - URL Base de producción/QA: `https://scaccess-api.onrender.com/api/v1`.
-- En **Render Free**, el contenedor se suspende tras 15 minutos sin actividad (*cold start* de 12 a 30 s). El firmware de esta guía realiza un chequeo inteligente a `/api/v1/health` en el **Core 0** con *timeout* de 35 s solo cuando el enlace está frío, evitando doble *handshake* TLS innecesario en la RAM del ESP32 estándar.
+- En el plan **Render Free**, el servicio entra en suspensión tras 15 minutos sin actividad (*cold start* de 12 a 30 segundos). El firmware gestiona este despertar en segundo plano desde el **Core 0** con *timeout* de 35 s sin afectar la apertura local en puerta.
 
 ---
 
 ### 4.2 Orden estricto de aprovisionamiento de datos (Consola Web o API)
 
 > [!IMPORTANT]
-> **Detalle crítico del generador de sincronización (`buildDeviceSyncPayload`):**  
-> En `apps/api/src/modules/device-sync/device-sync.service.ts`, la API construye el paquete offline partiendo de las **áreas activas asignadas al dispositivo** y consultando los **permisos vigentes (`revokedAt: null`) de empleados activos (`status: 'active'`)**.  
-> Si registras un empleado y su tarjeta RFID pero olvidas otorgarle un permiso en el área del dispositivo, **esa tarjeta NO se incluirá en `GET .../sync`** y el lector responderá `card_unknown`. Sigue estos 6 pasos en orden:
+> **Regla crítica del generador de sincronización (`buildDeviceSyncPayload`):**  
+> En `apps/api/src/modules/device-sync/device-sync.service.ts`, la API arma el paquete offline filtrando las **áreas activas asignadas al controlador** y consultando únicamente los **permisos vigentes (`revokedAt: null`) de empleados activos (`status: 'active'`)**.  
+> Por ello, **si creas el empleado y registras su tarjeta RFID pero aún no le otorgas permiso sobre el área del dispositivo, la tarjeta NO bajará en `GET .../sync`** y el ESP32 denegará con `card_unknown`. Ejecuta siempre estos 6 pasos en orden:
 
 #### Paso 1 — Crear o verificar el Área protegida (`admin`)
 
@@ -272,7 +301,7 @@ curl -X POST http://localhost:3000/api/v1/areas \
   }'
 ```
 
-Guarda el campo `"id"` devuelto (UUID v4, ej. `b56485d7-1826-435a-b242-701750f87da5`) para `PRIMARY_AREA_ID`.
+Copia el `"id"` devuelto (UUID v4, ej. `b56485d7-1826-435a-b242-701750f87da5`) para configurarlo como `PRIMARY_AREA_ID`.
 
 #### Paso 2 — Dar de alta al Empleado activo (`admin` u `operator`)
 
@@ -296,7 +325,7 @@ curl -X POST http://localhost:3000/api/v1/employees \
 
 #### Paso 3 — Leer el UID físico de la tarjeta y registrarla (`admin` u `operator`)
 
-Ejecuta primero el **Sketch de Diagnóstico** (Sección 6.2) en tu ESP32 para leer el UID hexadecimal real en el Monitor Serie (ej. `04A1B2C3D4E5F6` o `A1B2C3D4`) y regístralo en **Tarjetas RFID -> Registrar tarjeta** o vía REST:
+Usa el **Sketch de Diagnóstico** (Sección 6.2) para leer el UID hexadecimal real de cada tarjeta en el Monitor Serie (ej. `04A1B2C3D4E5F6` o `A1B2C3D4`) y regístrala en **Tarjetas RFID -> Registrar tarjeta** o vía REST:
 
 ```bash
 curl -X POST http://localhost:3000/api/v1/credentials \
@@ -310,7 +339,7 @@ curl -X POST http://localhost:3000/api/v1/credentials \
   }'
 ```
 
-- El servidor aplica `normalizeCardUid`: remueve espacios, guiones y dos puntos, convierte a mayúsculas y exige **8 a 32 caracteres hexadecimales con longitud par**.
+- El servidor aplica `normalizeCardUid`: elimina espacios, guiones y dos puntos, convierte a mayúsculas y exige **8 a 32 caracteres hexadecimales con longitud par**.
 
 #### Paso 4 — Otorgar el Permiso de Acceso al Área (`admin` u `operator`)
 
@@ -333,11 +362,11 @@ curl -X POST http://localhost:3000/api/v1/access-permissions \
   }'
 ```
 
-> Para acceso 24/7 sin restricción horaria, envía `"schedule": null`. Si defines `validTo`, no debe exceder 5 años hacia el futuro.
+> Para acceso 24/7 sin restricción horaria, envía `"schedule": null`. Si defines `validTo`, la API valida un máximo de 5 años hacia el futuro.
 
-#### Paso 5 — Registrar (o actualizar) el Controlador ESP32 y asignarle el Área (`admin`)
+#### Paso 5 — Registrar el Controlador ESP32 y asignarle el Área (`admin`)
 
-Aunque la sección de la consola web se llame *Controladores ESP32-S3*, el campo `hardwareModel` del esquema Zod (`optionalNullableText(32)`) acepta libremente `"ESP32-WROOM-32"` o `"ESP32"`:
+Desde la vista de **Controladores** en la consola web (**Nuevo controlador**) o vía REST:
 
 ```bash
 curl -X POST http://localhost:3000/api/v1/access-devices \
@@ -348,15 +377,15 @@ curl -X POST http://localhost:3000/api/v1/access-devices \
     "name": "Controlador Puerta Laboratorio",
     "location": "Edificio Docencia 2 - Puerta Norte",
     "hardwareModel": "ESP32-WROOM-32",
-    "firmwareVersion": "1.1.0",
+    "firmwareVersion": "1.0.0",
     "status": "active",
     "areaIds": ["<AREA_UUID>"]
   }'
 ```
 
-> **Tip si ya habías creado el controlador para el ESP32-S3 dañado:** no necesitas crear otro registro; puedes editar el existente con `PATCH /api/v1/access-devices/<DEVICE_UUID>` enviando `{ "hardwareModel": "ESP32-WROOM-32", "status": "active" }` y seguir usando su mismo `deviceCode` y credencial.
-
 #### Paso 6 — Emitir la Credencial del Dispositivo (`admin`)
+
+Desde la fila del controlador (**Emitir credencial**) o vía REST:
 
 ```bash
 curl -X POST http://localhost:3000/api/v1/access-devices/<DEVICE_UUID>/credentials \
@@ -377,18 +406,20 @@ Respuesta `201 Created`:
 ```
 
 > [!IMPORTANT]
-> **Guarda el valor de `"token"` inmediatamente.** La base de datos solo almacena el hash SHA-256 del secreto (`secretHash`). Si lo pierdes, emite una nueva credencial y revoca la anterior (`POST /api/v1/access-devices/{id}/credentials/{credentialId}/revoke`).
+> **Copia y resguarda el valor de `"token"` en ese instante.** PostgreSQL solo almacena el hash SHA-256 del secreto (`secretHash`). Si se extravía, deberás emitir una credencial nueva y revocar la anterior (`POST /api/v1/access-devices/{id}/credentials/{credentialId}/revoke`).
 
 ---
 
-### 4.3 Prueba de humo desde PowerShell antes de conectar el ESP32
+### 4.3 Prueba de humo desde PowerShell antes de cargar el firmware
+
+Verifica desde tu PC que la credencial y el paquete de sincronización respondan correctamente antes de flashear el ESP32:
 
 ```powershell
 $API   = "http://localhost:3000/api/v1"          # O "https://scaccess-api.onrender.com/api/v1"
 $CODE  = "ESP32-LAB-01"
 $TOKEN = "devtok_1f0c8a92b4e17d33.<PEGAR_SECRETO_AQUI>"
 
-# 1. Salud del proceso
+# 1. Salud del backend
 Invoke-RestMethod "$API/health"
 
 # 2. Descarga de configuracion offline
@@ -415,7 +446,7 @@ $body = @{
         hardwareModel   = "ESP32-WROOM-32"
         rssi            = -56
         offline         = $false
-        firmwareVersion = "1.1.0"
+        firmwareVersion = "1.0.0"
         configVersion   = $sync.syncVersion
         simulated       = $false
       }
@@ -445,13 +476,13 @@ Invoke-RestMethod -Method Post -Uri "$API/devices/$CODE/events/sync" `
 | `occurredAt` | ISO 8601 UTC con sufijo `Z` u offset (`z.iso.datetime({ offset: true })`) | `"2026-12-02T06:30:15.120Z"` | Omitir la `Z` final (`"2026-12-02T06:30:15"` falla validación). |
 | `deviceEpoch` | **UUID válido** opcional (`z.uuid().optional()`) | `"4f8a9c12-7c2b-4d91-9a10-001122334455"` | Enviar un texto arbitrario como `"boot-1"` (no es UUID -> error `400`). |
 | `deviceSequence` | **String numérico** de 1 a 19 dígitos (`/^\d{1,19}$/`) | `"42"` | Enviarlo como entero JSON sin comillas (`42` en vez de `"42"` -> error `400`). |
-| `events` (Array) | Mínimo `1`, máximo `500` eventos; cuerpo HTTP total `<= 1 MB` | Lotes de `20` eventos en ESP32 normal | Enviar `events: []` vacío (`400`) o agotar la RAM del ESP32 con lotes enormes. |
+| `events` (Array) | Mínimo `1`, máximo `500` eventos; cuerpo HTTP total `<= 1 MB` | Lotes de `20` eventos en el ESP32 | Enviar `events: []` vacío (`400`) o agotar la SRAM del ESP32 con lotes enormes. |
 
 ### 5.2 Matriz obligatoria de coherencia `(decision, reasonCode)`
 
-La función `isDecisionReasonCoherent` del servidor evalúa cada evento del lote de forma independiente:
+La función `isDecisionReasonCoherent` del servidor evalúa cada evento individualmente sin abortar el resto del lote:
 
-- `decision == "granted"` **solo** admite `reasonCode == "allowed"` y exige que la tarjeta exista en PostgreSQL.
+- `decision == "granted"` **solo** admite `reasonCode == "allowed"` y requiere que la tarjeta exista en PostgreSQL.
 - `decision == "denied"` exige cualquier otro `reasonCode` distinto de `"allowed"`.
 
 | Orden | Condición Evaluada en Memoria Local | `decision` | `reasonCode` | Acción Física |
@@ -474,17 +505,15 @@ El intérprete de la consola (`apps/admin/src/lib/assistant/metadataInterpreter.
 
 - `"direction"`: `"entry"` o `"exit"` — **requerido** para actualizar la ocupación en tiempo real del **Croquis de Áreas**.
 - `"reader"`: `"RC522"` y `"protocol"`: `"ISO14443A"`.
-- `"hardwareModel"`: `"ESP32-WROOM-32"` (o `"ESP32-S3"`).
+- `"hardwareModel"`: `"ESP32-WROOM-32"`.
 - `"rssi"`: intensidad Wi-Fi en `dBm` (`WiFi.RSSI()`).
 - `"offline"`: `true` / `false` indicando si se validó sin Internet.
-- `"firmwareVersion"` y `"configVersion"`: trazabilidad exacta de versión de código y catálogo local.
+- `"firmwareVersion"` y `"configVersion"`: trazabilidad exacta de versión de firmware y catálogo local.
 - `"simulated"`: `false` y `"latencyMs"`: milisegundos de evaluación local.
 
 ---
 
-## 6. Entorno de Desarrollo y Código Completo Auto-Adaptable (`#ifdef`)
-
-El código de esta sección detecta automáticamente en tiempo de compilación si la tarjeta seleccionada es un **ESP32 normal (`ESP-WROOM-32` / `esp32dev`)** o un **ESP32-S3 (`esp32-s3-devkitc-1`)** mediante la macro oficial `CONFIG_IDF_TARGET_ESP32S3` del SDK de Espressif.
+## 6. Entorno de Desarrollo y Código Completo del Dispositivo (ESP32)
 
 ### 6.1 Configuración del entorno de compilación
 
@@ -501,108 +530,64 @@ scaccess-firmware/
     └── main.cpp
 ```
 
-Contenido de `platformio.ini` (**preconfigurado por defecto para tu ESP32 normal** en `default_envs = esp32dev`):
+Contenido de `platformio.ini`:
 
 ```ini
-[platformio]
-; Compila y sube por defecto para el ESP32 normal (ESP-WROOM-32 / DevKit V1)
-default_envs = esp32dev
-
-[common]
+[env:esp32dev]
 platform = espressif32 @ ^6.9.0
+board = esp32dev
 framework = arduino
 monitor_speed = 115200
+upload_speed = 460800
 board_build.filesystem = littlefs
+
+build_flags =
+  -DCORE_DEBUG_LEVEL=1
+
 lib_deps =
   miguelbalboa/MFRC522 @ ^1.4.11
   bblanchon/ArduinoJson @ ^7.2.1
-
-; ============================================================================
-; ENTORNO PRINCIPAL: ESP32 NORMAL (ESP-WROOM-32 / DOIT ESP32 DEVKIT V1)
-; ============================================================================
-[env:esp32dev]
-platform = ${common.platform}
-board = esp32dev
-framework = ${common.framework}
-monitor_speed = ${common.monitor_speed}
-upload_speed = 460800
-board_build.filesystem = ${common.board_build.filesystem}
-build_flags =
-  -DCORE_DEBUG_LEVEL=1
-lib_deps = ${common.lib_deps}
-
-; ============================================================================
-; ENTORNO DE REFERENCIA: ESP32-S3 (DevKitC-1)
-; Para usarlo en el futuro: pio run -e esp32-s3-devkitc-1 -t upload
-; ============================================================================
-[env:esp32-s3-devkitc-1]
-platform = ${common.platform}
-board = esp32-s3-devkitc-1
-framework = ${common.framework}
-monitor_speed = ${common.monitor_speed}
-board_build.filesystem = ${common.board_build.filesystem}
-build_flags =
-  -DARDUINO_USB_MODE=1
-  -DARDUINO_USB_CDC_ON_BOOT=1
-  -DCORE_DEBUG_LEVEL=1
-lib_deps = ${common.lib_deps}
 ```
 
-#### Opción B: Arduino IDE 2.x (con ESP32 Normal)
+#### Opción B: Arduino IDE 2.x
 
-1. **Instala el driver USB-Serie en Windows** según el chip negro cercano al conector USB de tu ESP32 normal:
-   - Si dice **`CP2102` (cuadrado):** instala *Silicon Labs CP210x Universal Windows Driver*.
-   - Si dice **`CH340C` / `CH340G` / `CH9102` (rectangular):** instala el driver *WCH CH341SER*.
+1. **Instala el controlador USB-Serie en Windows** según el integrado cercano al conector USB de tu placa ESP32:
+   - Si indica **`CP2102` (cuadrado):** instala *Silicon Labs CP210x Universal Windows Driver*.
+   - Si indica **`CH340C` / `CH340G` / `CH9102` (rectangular):** instala el controlador *WCH CH341SER*.
 2. En **Archivo -> Preferencias -> URLs adicionales de gestor de tarjetas**, agrega:
    `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
 3. En **Gestor de tarjetas**, instala **esp32 by Espressif Systems**.
 4. Selecciona en **Herramientas -> Placa**: **`ESP32 Dev Module`** (o `DOIT ESP32 DEVKIT V1`) y configura:
-   - **Upload Speed:** `460800` (o `115200` si el cable micro-USB es largo).
+   - **Upload Speed:** `460800` (o `115200` si el cable USB es largo).
    - **Flash Frequency:** `80MHz`.
    - **Partition Scheme:** `Default 4MB with spiffs (1.2MB APP/1.5MB SPIFFS)` (compatible con `LittleFS`).
 5. En **Gestor de bibliotecas**, instala **MFRC522** (`>= 1.4.11`) y **ArduinoJson** (`>= 7.2.1`, **v7 obligatorio**).
-6. **Nota al subir código en ESP32 normal:** si la consola se queda en `Connecting........_____`, mantén presionado el botón **`BOOT`** de la placa durante 2 segundos hasta que empiece `Writing at 0x00010000...` y suéltalo.
+6. **Nota al subir el programa:** si la terminal muestra `Connecting........_____`, mantén presionado el botón **`BOOT`** del ESP32 durante 2 segundos hasta que inicie `Writing at 0x00010000...` y suéltalo.
 
 ---
 
-### 6.2 Etapa 1 — Sketch de Diagnóstico Eléctrico y Escáner de UID (`#ifdef` Dual)
+### 6.2 Etapa 1 — Sketch de Diagnóstico Eléctrico y Escáner de UID
 
-Carga este sketch **primero** (conectando el ESP32 solo por USB y sin la fuente de 12 V si quieres validar el RC522 y los LEDs sin riesgo) para confirmar comunicación SPI y obtener el `cardUid` exacto de tus tarjetas MIFARE:
+Carga este sketch **primero** (conectando el ESP32 solo por USB y sin la fuente de 12 V para validar RC522 y LEDs sin riesgo eléctrico) a fin de comprobar el bus VSPI y obtener los UIDs hexadecimales normalizados de tus tarjetas MIFARE:
 
 ```cpp
 #include <Arduino.h>
 #include <SPI.h>
 #include <MFRC522.h>
 
-// Seleccion automatica de pines segun el chip destino
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
-  constexpr const char* TARGET_NAME = "ESP32-S3 (FSPI)";
-  constexpr uint8_t PIN_RFID_SS   = 10;
-  constexpr uint8_t PIN_RFID_RST  = 9;
-  constexpr uint8_t PIN_SPI_SCK   = 12;
-  constexpr uint8_t PIN_SPI_MOSI  = 11;
-  constexpr uint8_t PIN_SPI_MISO  = 13;
-  constexpr uint8_t PIN_RELAY     = 14;
-  constexpr uint8_t PIN_LED_GREEN = 15;
-  constexpr uint8_t PIN_LED_RED   = 16;
-  constexpr uint8_t PIN_LED_BLUE  = 17;
-  constexpr uint8_t PIN_BUZZER    = 21;
-#else
-  // ESP32 Normal (ESP-WROOM-32 / DevKit V1) — Bus VSPI seguro
-  constexpr const char* TARGET_NAME = "ESP32-WROOM-32 (VSPI)";
-  constexpr uint8_t PIN_RFID_SS   = 5;
-  constexpr uint8_t PIN_RFID_RST  = 22;
-  constexpr uint8_t PIN_SPI_SCK   = 18;
-  constexpr uint8_t PIN_SPI_MOSI  = 23;
-  constexpr uint8_t PIN_SPI_MISO  = 19;
-  constexpr uint8_t PIN_RELAY     = 26;
-  constexpr uint8_t PIN_LED_GREEN = 25;
-  constexpr uint8_t PIN_LED_RED   = 33;
-  constexpr uint8_t PIN_LED_BLUE  = 32;
-  constexpr uint8_t PIN_BUZZER    = 27;
-#endif
+// Pinout seguro VSPI para ESP32 (ESP-WROOM-32 / DevKit V1) — Ver Tabla 3.2
+constexpr uint8_t PIN_RFID_SS   = 5;
+constexpr uint8_t PIN_RFID_RST  = 22;
+constexpr uint8_t PIN_SPI_SCK   = 18;
+constexpr uint8_t PIN_SPI_MOSI  = 23;
+constexpr uint8_t PIN_SPI_MISO  = 19;
 
-constexpr uint8_t PIN_DIR_BTN    = 4;
+constexpr uint8_t PIN_RELAY     = 26;
+constexpr uint8_t PIN_LED_GREEN = 25;
+constexpr uint8_t PIN_LED_RED   = 33;
+constexpr uint8_t PIN_LED_BLUE  = 32;
+constexpr uint8_t PIN_BUZZER    = 27;
+constexpr uint8_t PIN_DIR_BTN   = 4;
 constexpr bool RELAY_ACTIVE_HIGH = true; // Cambiar a false si tu rele activa con LOW
 
 MFRC522 rfid(PIN_RFID_SS, PIN_RFID_RST);
@@ -624,8 +609,8 @@ void beep(uint16_t durationMs, uint8_t count = 1) {
 void setup() {
   Serial.begin(115200);
   delay(1200);
-  Serial.printf("\n=== DIAGNOSTICO ACCESA [%s] ===\n", TARGET_NAME);
-  Serial.printf("Pines SPI -> SS:%u SCK:%u MOSI:%u MISO:%u RST:%u | Rele:%u\n",
+  Serial.println("\n=== DIAGNOSTICO DE HARDWARE ACCESA [ESP32 VSPI + RC522] ===");
+  Serial.printf("Pines VSPI -> SS:%u SCK:%u MOSI:%u MISO:%u RST:%u | Rele:%u\n",
                 PIN_RFID_SS, PIN_SPI_SCK, PIN_SPI_MOSI, PIN_SPI_MISO, PIN_RFID_RST, PIN_RELAY);
 
   pinMode(PIN_RELAY, OUTPUT);
@@ -644,8 +629,8 @@ void setup() {
   beep(80, 2);
   setRelay(true); delay(400); setRelay(false);
 
-  // Inicializacion del bus SPI correspondiente
-  Serial.println("[2/3] Inicializando bus SPI y lector MFRC522...");
+  // Inicializacion del bus VSPI del ESP32
+  Serial.println("[2/3] Inicializando bus VSPI y lector MFRC522...");
   SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI, PIN_RFID_SS);
   rfid.PCD_Init();
   delay(50);
@@ -654,8 +639,8 @@ void setup() {
   Serial.printf("[3/3] Registro VersionReg MFRC522: 0x%02X\n", version);
 
   if (version == 0x00 || version == 0xFF) {
-    Serial.println("[ERROR CRITICO] Sin respuesta SPI del RC522 (0x00/0xFF).");
-    Serial.println(" -> Revisa soldaduras, 3.3V exactos, GND comun y cableado de la Tabla 3.2.");
+    Serial.println("[ERROR CRITICO] Sin comunicacion SPI con el RC522 (0x00/0xFF).");
+    Serial.println(" -> Revisa soldaduras, 3.3V exactos, GND comun y cruce MOSI(23)/MISO(19).");
     digitalWrite(PIN_LED_RED, HIGH);
   } else {
     Serial.println("[OK] Lector RC522 operativo. Acerca tarjetas MIFARE 13.56 MHz...");
@@ -700,7 +685,7 @@ void loop() {
 #include <Arduino.h>
 
 // ============================================================================
-// 1. RED WI-FI (BANDA 2.4 GHz OBLIGATORIA; NI ESP32 NI ESP32-S3 SOPORTAN 5 GHz)
+// 1. RED WI-FI (BANDA 2.4 GHz WPA2-PSK OBLIGATORIA; EL ESP32 NO SOPORTA 5 GHz)
 // ============================================================================
 constexpr const char* WIFI_SSID     = "TU_RED_WIFI_24GHZ";
 constexpr const char* WIFI_PASSWORD = "TU_PASSWORD_WIFI";
@@ -727,8 +712,9 @@ constexpr const char* DEVICE_TOKEN  = "devtok_REEMPLAZAR_ID.REEMPLAZAR_SECRETO_6
 // UUID v4 del area fisica asignada a esta puerta/lector
 constexpr const char* PRIMARY_AREA_ID = "b56485d7-1826-435a-b242-701750f87da5";
 
-// Version de firmware reportada en metadata
-constexpr const char* FIRMWARE_VERSION = "1.1.0";
+// Modelo y version reportados en metadata
+constexpr const char* HARDWARE_MODEL   = "ESP32-WROOM-32";
+constexpr const char* FIRMWARE_VERSION = "1.0.0";
 
 // ============================================================================
 // 3. ZONA HORARIA Y SERVIDORES NTP
@@ -738,42 +724,25 @@ constexpr const char* NTP_SERVER_1   = "pool.ntp.org";
 constexpr const char* NTP_SERVER_2   = "time.nist.gov";
 
 // ============================================================================
-// 4. SELECCION AUTOMATICA DE PINOUT Y LOTE SEGUN CHIP (ESP32 NORMAL vs ESP32-S3)
+// 4. PINOUT FISICO EN ESP32 (ESP-WROOM-32 / DEVKIT V1) — VER TABLA 3.2
 // ============================================================================
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
-  constexpr const char* HARDWARE_MODEL     = "ESP32-S3";
-  constexpr uint8_t PIN_RFID_SS            = 10;
-  constexpr uint8_t PIN_RFID_RST           = 9;
-  constexpr uint8_t PIN_SPI_SCK            = 12;
-  constexpr uint8_t PIN_SPI_MOSI           = 11;
-  constexpr uint8_t PIN_SPI_MISO           = 13;
-  constexpr uint8_t PIN_RELAY              = 14;
-  constexpr uint8_t PIN_LED_GREEN          = 15;
-  constexpr uint8_t PIN_LED_RED            = 16;
-  constexpr uint8_t PIN_LED_BLUE           = 17;
-  constexpr uint8_t PIN_BUZZER             = 21;
-  constexpr size_t  MAX_EVENTS_PER_BATCH   = 30;
-#else
-  // ESP32 Estandar (ESP-WROOM-32 / DevKit V1) — Bus VSPI seguro (evita GPIO 6..12)
-  constexpr const char* HARDWARE_MODEL     = "ESP32-WROOM-32";
-  constexpr uint8_t PIN_RFID_SS            = 5;
-  constexpr uint8_t PIN_RFID_RST           = 22;
-  constexpr uint8_t PIN_SPI_SCK            = 18;
-  constexpr uint8_t PIN_SPI_MOSI           = 23;
-  constexpr uint8_t PIN_SPI_MISO           = 19;
-  constexpr uint8_t PIN_RELAY              = 26;
-  constexpr uint8_t PIN_LED_GREEN          = 25;
-  constexpr uint8_t PIN_LED_RED            = 33;
-  constexpr uint8_t PIN_LED_BLUE           = 32;
-  constexpr uint8_t PIN_BUZZER             = 27;
-  constexpr size_t  MAX_EVENTS_PER_BATCH   = 20; // Conservador para 520 KB SRAM sin PSRAM
-#endif
+constexpr uint8_t PIN_RFID_SS        = 5;
+constexpr uint8_t PIN_RFID_RST       = 22;
+constexpr uint8_t PIN_SPI_SCK        = 18;
+constexpr uint8_t PIN_SPI_MOSI       = 23;
+constexpr uint8_t PIN_SPI_MISO       = 19;
 
-constexpr uint8_t PIN_DIRECTION_BTN        = 4;    // HIGH = "entry", LOW = "exit"
-constexpr bool    RELAY_ACTIVE_HIGH        = true; // false si el modulo rele activa en LOW
+constexpr uint8_t PIN_RELAY          = 26;
+constexpr bool    RELAY_ACTIVE_HIGH  = true;   // false si el modulo rele activa en LOW
+
+constexpr uint8_t PIN_LED_GREEN      = 25;
+constexpr uint8_t PIN_LED_RED        = 33;
+constexpr uint8_t PIN_LED_BLUE       = 32;
+constexpr uint8_t PIN_BUZZER         = 27;
+constexpr uint8_t PIN_DIRECTION_BTN  = 4;      // HIGH = "entry", LOW = "exit"
 
 // ============================================================================
-// 5. TEMPORIZACION OPERATIVA
+// 5. TEMPORIZACION Y LIMITES OPERATIVOS (OPTIMIZADOS PARA 520 KB SRAM)
 // ============================================================================
 constexpr uint32_t DOOR_UNLOCK_MS          = 3000;   // Apertura de cerradura (3 s)
 constexpr uint32_t CARD_COOLDOWN_MS        = 2500;   // Antirrebote por UID
@@ -781,6 +750,7 @@ constexpr uint32_t SYNC_INTERVAL_MS        = 45000;  // Descarga GET /sync cada 
 constexpr uint32_t EVENT_FLUSH_INTERVAL_MS = 10000;  // Revision de cola cada 10 s
 constexpr uint32_t HTTP_TIMEOUT_MS         = 35000;  // Soporta cold start de Render (~30 s)
 constexpr uint32_t WARM_API_WINDOW_MS      = 600000; // Omite pre-ping /health si respondio < 10m
+constexpr size_t   MAX_EVENTS_PER_BATCH    = 20;     // Protege la SRAM durante cifrado TLS
 constexpr uint32_t RFID_WATCHDOG_MS        = 60000;  // Re-inicializa RC522 cada 60 s ante EMI
 ```
 
@@ -1243,9 +1213,6 @@ void enqueueAccessEvent(const String& cardUid,
   if (isOnline) {
     meta["rssi"] = WiFi.RSSI();
   }
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
-  meta["temperature"] = serialized(String(temperatureRead(), 1));
-#endif
 
   File qFile = LittleFS.open(PATH_QUEUE, "a");
   if (qFile) {
@@ -1266,7 +1233,7 @@ void enqueueAccessEvent(const String& cardUid,
 }
 
 // ============================================================================
-// CLIENTE HTTP/HTTPS OPTIMIZADO PARA LA SRAM DEL ESP32 ESTANDAR
+// CLIENTE HTTP/HTTPS OPTIMIZADO PARA LA SRAM DEL ESP32
 // ============================================================================
 bool beginHttpRequest(HTTPClient& http,
                       WiFiClient& plainClient,
@@ -1285,7 +1252,7 @@ bool beginHttpRequest(HTTPClient& http,
   return http.begin(plainClient, url);
 }
 
-// Solo hace pre-ping a /health cuando la API podria estar dormida (ahorra un handshake TLS en RAM)
+// Hace pre-ping a /health solo cuando la API podria estar suspendida (ahorra SRAM TLS)
 bool ensureApiAwake() {
   if (gLastApiSuccessMs > 0 && (millis() - gLastApiSuccessMs < WARM_API_WINDOW_MS)) {
     return true;
@@ -1336,7 +1303,7 @@ void syncConfigurationFromApi() {
   }
 
   if (status != 200) {
-    gLastApiSuccessMs = 0; // Forzar chequeo /health en el proximo intento
+    gLastApiSuccessMs = 0;
     Serial.printf("[SYNC] Error HTTP %d en GET /sync: %s\n", status, http.getString().c_str());
     http.end();
     return;
@@ -1610,7 +1577,7 @@ void setup() {
   rfid.PCD_Init();
   gLastRfidReinitMs = millis();
 
-  // Stack de 10 KB en Core 0 suficiente para mbedTLS + HTTPClient en ESP32 normal y S3
+  // Stack de 10 KB en Core 0 para mbedTLS + HTTPClient en ESP32
   xTaskCreatePinnedToCore(
     networkSyncTask,
     "NetworkSyncTask",
@@ -1687,11 +1654,11 @@ void loop() {
 
 ## 7. Protocolo de Pruebas Paso a Paso (End-to-End y Offline)
 
-Ejecuta estas 6 pruebas en orden (con el ESP32 normal alimentado primero solo por USB antes de acoplar la etapa de 12 V):
+Ejecuta estas 6 pruebas en orden (iniciando solo por USB antes de energizar la etapa de 12 V):
 
 | # | Prueba | Acción a Realizar | Resultado Esperado en Hardware y Sistema |
 | :---: | :--- | :--- | :--- |
-| **1** | **Diagnóstico en seco (solo USB)** | Conecta solo el ESP32 normal + RC522 + LEDs por USB (sin la fuente de 12 V) y corre el Sketch 6.2. | Imprime `=== DIAGNOSTICO ACCESA [ESP32-WROOM-32 (VSPI)] ===` y `VersionReg: 0x91` o `0x92`. Al pasar tarjetas imprime su `cardUid` par en mayúsculas. |
+| **1** | **Diagnóstico en seco (solo USB)** | Conecta únicamente ESP32 + RC522 + LEDs por USB (sin fuente de 12 V) y corre el Sketch 6.2. | Imprime `=== DIAGNOSTICO DE HARDWARE ACCESA [ESP32 VSPI + RC522] ===` y `VersionReg: 0x91` o `0x92`. Al pasar tarjetas imprime su `cardUid` par en mayúsculas. |
 | **2** | **Arranque y Primera Sincronización** | Carga el firmware 6.3 con `DEVICE_TOKEN` y Wi-Fi 2.4 GHz configurados. | Imprime `[NTP] Reloj sincronizado`, `[SYNC] 200 OK` y luego `[SYNC] 304 Not Modified`. En la consola web pasa a **En línea**. |
 | **3** | **Acceso Concedido (`entry` y `exit`)** | Presenta una tarjeta activa con permiso vigente (`GPIO 4` libre = `entry`, presionado a `GND` = `exit`). | Relé abre `3 s`, LED verde, `1 beep`. El evento aparece en **Bitácora**, actualiza presencia en el **Croquis de Áreas** y se refleja en la **App Móvil**. |
 | **4** | **Tarjeta No Registrada (`card_unknown`)** | Acerca un llavero MIFARE no dado de alta. | Relé cerrado, LED rojo, `3 beeps`. Se registra en bitácora como `denied` / `card_unknown` con `employeeId: null`. |
@@ -1702,19 +1669,19 @@ Ejecuta estas 6 pruebas en orden (con el ESP32 normal alimentado primero solo po
 
 ## 8. Catálogo Exhaustivo de Posibles Problemas y Soluciones (Troubleshooting)
 
-### 8.1 Fallas Eléctricas, de Pines y Carga en ESP32 Normal (`WROOM-32`) y ESP32-S3
+### 8.1 Fallas Eléctricas, de Pines y Carga en el ESP32 (`ESP-WROOM-32`)
 
 | Síntoma Observado | Causa Raíz Más Probable | Solución Exacta Paso a Paso |
 | :--- | :--- | :--- |
-| El regulador `AMS1117` o el chip del ESP32 **se calienta de inmediato al conectar** | 1. El Buck `LM2596` entrega `> 5.5 V` sin calibrar.<br>2. Conflicto por conectar `VIN` externo y cable USB a la vez.<br>3. Corto entre `3V3` y `GND` o `+12 V` tocando un pin. | **Desconecta la energía en el acto.** Mide con multímetro que el Buck dé `5.00 V`, desconecta `VIN` mientras uses USB, y mantén los cables de `+12 V` fuera de la protoboard. |
-| Reinicio infinito en ESP32 normal (`flash read err, 1000` o `IllegalInstruction`) | Conectaste cables en **`GPIO 6..11`** (Flash interna del `WROOM-32`) o algo mantiene **`GPIO 12`** en `HIGH` al encender. | En el ESP32 normal **jamás uses `GPIO 6..12`**. Cablea el RC522 exclusivamente en el bus **VSPI (`GPIO 5, 18, 23, 19, 22`)** de la Tabla 3.2. |
-| Windows no muestra ningún puerto `COM` al conectar el ESP32 normal | Falta el controlador del chip puente USB-Serie (`CP2102` o `CH340`) o el cable micro-USB es solo de carga. | Mira la serigrafía del chip junto al USB de tu ESP32: instala el driver **Silicon Labs CP210x** o **WCH CH340**, y prueba con un cable USB que transfiera datos. |
-| PlatformIO / Arduino se queda en `Connecting........_____` y da *Timed out waiting for packet header* | El circuito auto-reset (`DTR`/`RTS`) de algunos clones `ESP32 DevKit V1` no entra solo en modo descarga. | Cuando veas `Connecting...` en pantalla, **mantén presionado el botón `BOOT`** del ESP32 hasta que inicie `Writing at 0x00010000...` y suéltalo. *(Opcional: coloca un capacitor electrolítico de `10 µF` entre `EN` y `GND`).* |
-| Mensaje `Brownout detector was triggered` justo al iniciar `WiFi.begin()` en ESP32 normal | El pico de corriente del radio Wi-Fi (`~350 mA`) tumba el voltaje por un cable micro-USB largo/delgado o puerto USB débil. | Usa un cable USB corto y grueso conectado directo a la placa madre, y coloca un capacitor de **`100 µF`** entre `3V3` y `GND` del ESP32. |
-| Monitor Serie muestra `VersionReg: 0x00` o `0xFF` en el RC522 | Pines del RC522 sin soldar, cruce `MOSI(23)`/`MISO(19)` en ESP32 normal, o el RC522 sufrió daño previo con `5V` junto al S3 anterior. | **Ojo:** si el RC522 estaba conectado cuando se quemó el ESP32-S3, revisa que no esté en corto entre su pin `3.3V` y `GND` antes de conectarlo al ESP32 normal. Si mide `< 100 Ω` entre `3.3V` y `GND`, reemplaza también el módulo RC522. |
-| El ESP32 se reinicia cuando la cerradura de 12 V se activa o desactiva | Falta el diodo *flyback* `1N4007` en la bobina o ruido EMI acoplado al bus SPI. | Instala el diodo **`1N4007`** (franja hacia `+12 V`) en las terminales de la cerradura y separa los cables de 12 V al menos 10 cm de los cables SPI del RC522. |
+| El regulador `AMS1117` o el módulo ESP32 **se calienta de inmediato al conectar** | 1. El Buck `LM2596` entrega `> 5.5 V` sin calibrar.<br>2. Conflicto por conectar `VIN` externo y cable USB a la vez.<br>3. Corto entre `3V3` y `GND` o `+12 V` tocando un pin. | **Desconecta la alimentación de inmediato.** Verifica con multímetro que el Buck entregue `5.00 V`, desconecta `VIN` mientras uses USB, y mantén `+12 V` fuera de la protoboard. |
+| Reinicio infinito (`flash read err, 1000` o `IllegalInstruction`) | Conectaste cables en **`GPIO 6..11`** (Flash interna del `ESP-WROOM-32`) o un periférico mantiene **`GPIO 12`** en `HIGH` al encender. | Deja completamente libres **`GPIO 6..12`**. Conecta el RC522 exclusivamente en el bus **VSPI (`GPIO 5, 18, 23, 19, 22`)** de la Tabla 3.2. |
+| Windows no muestra ningún puerto `COM` al conectar el ESP32 | Falta el driver del chip puente USB-Serie (`CP2102` o `CH340`) o el cable USB es solo de carga. | Revisa la matrícula del chip junto al puerto USB de tu ESP32, instala el controlador **Silicon Labs CP210x** o **WCH CH340** y usa un cable USB con líneas de datos. |
+| PlatformIO / Arduino se queda en `Connecting........_____` (*Timed out waiting for packet header*) | El circuito auto-reset (`DTR`/`RTS`) de algunas placas `ESP32 DevKit V1` requiere asistencia manual para entrar al bootloader. | Cuando aparezca `Connecting...`, **mantén presionado el botón `BOOT`** del ESP32 hasta ver `Writing at 0x00010000...` y suéltalo. *(Opcional: capacitor de `10 µF` entre `EN` y `GND`).* |
+| Mensaje `Brownout detector was triggered` al iniciar `WiFi.begin()` | El pico de consumo del radio Wi-Fi (`~350 mA`) provoca caída de tensión en cables USB largos o delgados. | Usa un cable USB corto de buena sección, conecta a un puerto trasero de PC y añade el capacitor electrolítico de **`100 µF`** entre `3V3` y `GND`. |
+| Monitor Serie muestra `VersionReg: 0x00` o `0xFF` en el RC522 | Pines del RC522 sin soldar, cruce `MOSI(23)`/`MISO(19)` o módulo RC522 dañado previamente por sobretensión. | Suelda la tira de pines, verifica continuidad pin a pin y mide resistencia entre `3.3V` y `GND` del RC522 desconectado (si mide `< 100 Ω`, reemplaza el módulo RC522). |
+| El ESP32 se reinicia cuando la cerradura de 12 V se activa o desactiva | Falta el diodo *flyback* `1N4007` en la bobina o ruido electromagnético acoplado al bus SPI. | Instala el diodo **`1N4007`** (franja plateada hacia `+12 V`) en las terminales de la cerradura y separa los cables de 12 V al menos 10 cm de los cables SPI. |
 | Acercas una tarjeta RFID y ni siquiera el diagnóstico la detecta | Credencial de **125 kHz (`EM4100` / `TK4100`)** incompatible con el lector RC522 de **13.56 MHz**. | Usa únicamente tarjetas o llaveros **MIFARE 13.56 MHz (`ISO 14443-3A`)**. |
-| Conectaste un botón o LED en `GPIO 34, 35, 36 o 39` del ESP32 normal y no responde | Esos 4 pines en el ESP32 clásico son **solo entrada (`GPI`)**: no tienen salida digital ni `INPUT_PULLUP`. | Usa exactamente los GPIOs bidireccionales de la Tabla 3.2 (`GPIO 4, 25, 26, 27, 32, 33`). |
+| Conectaste un botón o LED en `GPIO 34, 35, 36 o 39` y no funciona | Esos 4 pines del ESP32 son **solo entrada (`GPI`)**: carecen de salida digital y de `INPUT_PULLUP`. | Usa únicamente los GPIOs bidireccionales de la Tabla 3.2 (`GPIO 4, 25, 26, 27, 32, 33`). |
 
 ---
 
@@ -1722,10 +1689,10 @@ Ejecuta estas 6 pruebas en orden (con el ESP32 normal alimentado primero solo po
 
 | Síntoma Observado | Causa Raíz Más Probable | Solución Exacta Paso a Paso |
 | :--- | :--- | :--- |
-| `[WIFI] Desconectado` permanente con SSID y clave correctos | Red exclusivamente **5 GHz** o red empresarial (`eduroam` / WPA2-Enterprise / Portal Cautivo en campus UTT). | Tanto el ESP32 normal como el S3 operan **solo en 2.4 GHz WPA2-PSK**. Activa un *Hotspot* en banda **2.4 GHz (Máxima compatibilidad)**. |
-| Conectado al Wi-Fi, pero `HTTP -1` hacia la API local | 1. `localhost` en `API_BASE_URL`.<br>2. Firewall de Windows bloqueando TCP `3000`.<br>3. *AP Isolation* en el router. | Usa la IPv4 LAN de tu PC (`http://192.168.x.x:3000/api/v1`), habilita la regla TCP `3000` en el Firewall y marca la red como **Privada**. |
-| Primera sincronización tarda ~25 s contra Render | **Cold Start de Render Free** tras 15 minutos sin tráfico. | El firmware usa `HTTP_TIMEOUT_MS = 35000` en el Core 0 sin bloquear la puerta. Para demos, abre `/api/v1/health` 2 minutos antes. |
-| Error SSL/TLS o reinicio por falta de memoria (`heap`) en HTTPS | En el ESP32 normal (sin PSRAM), abrir múltiples clientes `WiFiClientSecure` simultáneos agota la SRAM (`~40 KB` por sesión TLS). | El firmware de esta guía abre **una sola conexión TLS a la vez**, reserva `MAX_EVENTS_PER_BATCH = 20` y evita hacer `/health` redundante cuando la API ya respondió recientemente. |
+| `[WIFI] Desconectado` permanente con SSID y clave correctos | Red exclusivamente **5 GHz** o red empresarial (`eduroam` / WPA2-Enterprise / Portal Cautivo en campus UTT). | El radio del ESP32 opera **únicamente en 2.4 GHz WPA2-PSK**. Configura un *Hotspot* en banda **2.4 GHz (Máxima compatibilidad)**. |
+| Conectado al Wi-Fi, pero `HTTP -1` hacia la API local | 1. `localhost` en `API_BASE_URL`.<br>2. Firewall de Windows bloqueando TCP `3000`.<br>3. *AP Isolation* en el router. | Coloca la IPv4 LAN de tu PC (`http://192.168.x.x:3000/api/v1`), habilita la regla TCP `3000` en el Firewall y configura la red como **Privada**. |
+| Primera sincronización tarda ~25 s contra Render | **Cold Start de Render Free** tras 15 minutos de inactividad. | El firmware usa `HTTP_TIMEOUT_MS = 35000` en el Core 0 sin bloquear la puerta. Para demostraciones, abre `/api/v1/health` 2 minutos antes. |
+| Error SSL/TLS o reinicio por falta de memoria (`heap`) en HTTPS | Abrir múltiples sesiones `WiFiClientSecure` simultáneas agota los 520 KB de SRAM del ESP32 (`~40 KB` por sesión TLS). | El firmware abre **una sola conexión TLS a la vez**, limita `MAX_EVENTS_PER_BATCH = 20` y omite `/health` redundante cuando la API respondió recientemente. |
 
 ---
 
@@ -1736,7 +1703,7 @@ Ejecuta estas 6 pruebas en orden (con el ESP32 normal alimentado primero solo po
 | **`400 Bad Request`** | `VALIDATION_ERROR` en `deviceSequence` | Enviado como entero (`1`) en vez de string (`"1"`). | Serializar siempre `deviceSequence` como cadena numérica entre comillas. |
 | **`400 Bad Request`** | `VALIDATION_ERROR` en `deviceEpoch` | String que no cumple formato UUID (`"boot-01"`). | Mantener `generateUuidV4()` del firmware (`xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`). |
 | **`400 Bad Request`** | `VALIDATION_ERROR` en `occurredAt` | Fecha sin sufijo `Z` ni zona horaria. | Formatear siempre en UTC terminado en `Z` (`getUtcIsoTimestamp()`). |
-| **`400 Bad Request`** | `VALIDATION_ERROR` en `areaId` | Se envió el código corto (`"LAB_ELECTRONICS"`) en vez del UUID. | Poner el UUID real del área en `PRIMARY_AREA_ID`. |
+| **`400 Bad Request`** | `VALIDATION_ERROR` en `areaId` | Se envió el código corto (`"LAB_ELECTRONICS"`) en vez del UUID. | Colocar el UUID real del área en `PRIMARY_AREA_ID`. |
 | **`401 Unauthorized`** | `Invalid device credentials` | Falta `Bearer `, token incompleto o credencial revocada. | Emitir nuevo token `<tokenId>.<secret>` en la consola web y actualizar `DEVICE_TOKEN`. |
 | **`403 Forbidden`** | `Device token does not match requested device` | El token pertenece a otro `deviceCode`. | Alinear `DEVICE_CODE` con el controlador dueño del token. |
 | **`403 Forbidden`** | `Device is not active` | Estado del controlador en `maintenance` o `inactive`. | Cambiar estado a **`active`** en la consola web. |
@@ -1757,9 +1724,9 @@ Ejecuta estas 6 pruebas en orden (con el ESP32 normal alimentado primero solo po
 
 ## 9. Lista Rápida de Verificación Pre-Demo / Pre-Producción
 
-- [ ] **Inspección post-incidente:** si reutilizas el módulo **RC522** o relé que estaban con el ESP32-S3 quemado, mediste con multímetro que **no estén en cortocircuito** entre `VCC` y `GND` antes de conectarlos al ESP32 normal.
-- [ ] Regulador Buck calibrado en vacío a **5.00 V DC exactos**, cables de `+12 V` **fuera de la protoboard**, y pin `VIN` desconectado mientras el ESP32 normal esté conectado por USB a la laptop.
-- [ ] Cableado del **ESP32 normal (`WROOM-32`)** en bus **VSPI (`GPIO 5, 18, 23, 19, 22`)** y relé en **`GPIO 26`**, dejando totalmente libres **`GPIO 6..12`**.
+- [ ] Resistencia entre `3.3V` y `GND` del módulo **RC522** verificada con multímetro (`> 1 kΩ`, sin cortocircuito previo) y tira de pines soldada.
+- [ ] Regulador Buck calibrado en vacío a **5.00 V DC exactos**, cables de `+12 V` **fuera de la protoboard**, y pin `VIN` desconectado mientras el ESP32 esté conectado por USB a la laptop.
+- [ ] Cableado del **ESP32 (`ESP-WROOM-32`)** en bus **VSPI (`GPIO 5, 18, 23, 19, 22`)** y relé en **`GPIO 26`**, dejando libres **`GPIO 6..12`** y **`GPIO 34..39`**.
 - [ ] Diodo **`1N4007`** instalado sobre la cerradura de 12 V (franja plateada hacia `+12 V`).
 - [ ] Área activa, Empleado activo, Tarjeta RFID activa y Permiso vigente dados de alta en la consola web **Accesa**, y `DEVICE_TOKEN` copiado en `config.h`.
 - [ ] Hotspot Wi-Fi en **2.4 GHz** y `/api/v1/health` despierto 2 minutos antes de la demostración.
@@ -1768,6 +1735,7 @@ Ejecuta estas 6 pruebas en orden (con el ESP32 normal alimentado primero solo po
 
 ## Referencias Cruzadas del Repositorio
 
+- [Diagrama Eléctrico Vectorial (`docs/esp32-wiring-diagram.svg`)](esp32-wiring-diagram.svg)
 - [Arquitectura del Sistema (`docs/ARCHITECTURE.md`)](ARCHITECTURE.md)
 - [Contratos HTTP `/api/v1` (`docs/API-CONTRACTS.md`)](API-CONTRACTS.md)
 - [Modelo de Base de Datos (`docs/DATABASE.md`)](DATABASE.md)
