@@ -30,6 +30,9 @@ describe('LoginPage', () => {
     expect(screen.queryByDisplayValue('QaAccess!2026#Admin')).not.toBeInTheDocument()
     expect(screen.queryByDisplayValue('admin.qa@scaccess.local')).not.toBeInTheDocument()
     expect(screen.getByText(/puede tardar hasta 60 segundos/i)).toBeInTheDocument()
+    expect(
+      screen.queryByRole('complementary', { name: /Resumen de la plataforma Accesa/i }),
+    ).not.toBeInTheDocument()
   })
 
   it('submits credentials and toggles password visibility with an accessible control', async () => {
