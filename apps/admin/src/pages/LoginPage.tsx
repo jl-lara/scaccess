@@ -1,15 +1,12 @@
 import { useRef, useState, type FormEvent } from 'react'
 import {
-  Activity,
   ArrowLeft,
   CheckCircle2,
-  Cpu,
   Eye,
   EyeOff,
   KeyRound,
   Mail,
   Moon,
-  ShieldCheck,
   Sun,
 } from 'lucide-react'
 import { Navigate } from 'react-router-dom'
@@ -128,52 +125,7 @@ export function LoginPage() {
         </button>
       </div>
 
-      <div className="login-layout">
-        <aside className="login-hero-panel" aria-label="Resumen de la plataforma Accesa">
-          <div>
-            <h2 className="login-hero-title">Control de acceso físico claro, auditable y por rol</h2>
-            <p className="login-hero-copy">
-              Supervisa entradas en tiempo real, administra credenciales RFID y mantén sincronizados
-              tus controladores ESP32-S3 desde una consola adaptada al nivel de detalle de cada
-              perfil.
-            </p>
-          </div>
-
-          <ul className="login-highlights">
-            <li className="login-highlight-item">
-              <ShieldCheck size={18} className="login-highlight-icon" aria-hidden="true" />
-              <div>
-                <span className="login-highlight-title">Vistas adaptadas por responsabilidad</span>
-                <span className="login-highlight-desc">
-                  Monitor en vivo sin ruido técnico, Operador ágil, Auditor documental y
-                  Administrador con el 100% de trazabilidad.
-                </span>
-              </div>
-            </li>
-            <li className="login-highlight-item">
-              <Activity size={18} className="login-highlight-icon" aria-hidden="true" />
-              <div>
-                <span className="login-highlight-title">Bitácora inmutable y croquis en vivo</span>
-                <span className="login-highlight-desc">
-                  Filtra rechazos en un clic, visualiza aforo por zona y exporta reportes PDF al
-                  instante.
-                </span>
-              </div>
-            </li>
-            <li className="login-highlight-item">
-              <Cpu size={18} className="login-highlight-icon" aria-hidden="true" />
-              <div>
-                <span className="login-highlight-title">Sincronización offline-first ESP32-S3</span>
-                <span className="login-highlight-desc">
-                  Los lectores validan localmente ante cortes de red y concilian su bitácora sin
-                  duplicados.
-                </span>
-              </div>
-            </li>
-          </ul>
-        </aside>
-
-        <section className="login-card">
+      <section className="login-card">
           <div className="login-brand-row">
             <div className="brand-logo-frame">
               <img
@@ -373,7 +325,6 @@ export function LoginPage() {
             segundos.
           </div>
         </section>
-      </div>
     </main>
   )
 }
